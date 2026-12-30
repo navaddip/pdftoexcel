@@ -1,0 +1,66 @@
+{
+  "ocr_overlay_fonts": [
+    "glyphlessfont"
+  ],
+  "thresholds": {
+    "min_text_chars_for_digital": 60,
+    "full_image_coverage_ratio": 0.85,
+    "map_color_saturation_min": 0.035,
+    "min_grid_card_candidates": 4
+  },
+  "keywords": {
+    "SUMMARY": [
+      "summary of electors",
+      "number of modifications",
+      "net elector in this roll",
+      "difference due to modification in gender"
+    ],
+    "ADDITIONS": [
+      "list of additions",
+      "supplement 1 additions",
+      "additions list"
+    ],
+    "DELETIONS": [
+      "list of deletions",
+      "deletions list"
+    ],
+    "MODIFICATIONS": [
+      "list of modifications",
+      "list of corrections",
+      "modifications list"
+    ],
+    "MAP_POLLING_STATION": [
+      "nazri naksha",
+      "google map view",
+      "polling station building",
+      "polling station front view",
+      "cad view",
+      "key map view"
+    ],
+    "COVER_METADATA": [
+      "details of revision",
+      "year of revision",
+      "qualifying date",
+      "details of part and polling area",
+      "no. and name of sections in the part",
+      "polling station details"
+    ],
+    "MAIN_ROLL": [
+      "section no and name",
+      "fathers name",
+      "husbands name",
+      "mothers name",
+      "house number",
+      "photo available"
+    ]
+  },
+  "visual_card_geometry": {
+    "min_width_ratio": 0.22,
+    "max_width_ratio": 0.42,
+    "min_height_ratio": 0.055,
+    "max_height_ratio": 0.145,
+    "min_aspect_ratio": 1.6,
+    "max_aspect_ratio": 3.5,
+    "min_border_support": 0.65
+  }
+}

@@ -1,0 +1,24 @@
+# Core PDF & Image Processing (Milestone 1 & Milestone 2)
+pymupdf>=1.24.0
+opencv-python>=4.8.0
+pillow>=10.0.0
+numpy>=2.0.0
+pydantic>=2.0.0
+pandas>=2.0.0
+rich>=13.0.0
+
+# Optional Structural PDF Inspection / Repair
+# pikepdf>=9.0.0
+
+# Testing
+pytest>=7.0.0
+
+# Downstream Milestones (M4-M11: OCR, Excel, API, UI)
+openpyxl>=3.1.0
+pytesseract>=0.3.10
+fastapi>=0.110.0
+uvicorn>=0.28.0
+streamlit>=1.35.0
+# paddleocr>=2.7.0
+# python-doctr
+# surya-ocr

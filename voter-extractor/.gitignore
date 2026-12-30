@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Real Voter Data & Outputs (never commit personal data)
+data/input/*
+data/intermediate/*
+data/crops/*
+data/output/*
+data/ground_truth/*
+logs/*
+!data/input/.gitkeep
+!data/intermediate/.gitkeep
+!data/crops/.gitkeep
+!data/output/.gitkeep
+!data/ground_truth/.gitkeep
+!logs/.gitkeep
+
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.csv
+*.xlsx
+*.db
+*.sqlite3

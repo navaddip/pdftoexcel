@@ -1,0 +1,68 @@
+{
+  "rendering": {
+    "preview_dpi": 150,
+    "standard_dpi": 300,
+    "high_res_test_dpi": 450,
+    "min_source_dpi_for_native_high_res": 250,
+    "oversize_pt_threshold": 1200.0,
+    "a4_width_inches": 8.2677
+  },
+  "deskew": {
+    "max_skew_angle_deg": 10.0,
+    "min_correction_angle_deg": 0.15
+  },
+  "profiles": {
+    "clean_digital": {
+      "description": "Minimal processing for sharp digital vector rolls; avoids altering crisp glyphs.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "deskew", "params": {"max_angle_deg": 5.0}}
+      ]
+    },
+    "low_res_scan": {
+      "description": "For 150 DPI scanned/iLovePDF rolls: deskew + justified Lanczos upscale + gentle CLAHE/unsharp.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "deskew", "params": {"max_angle_deg": 10.0}},
+        {"op": "upscale_if_justified", "params": {"target_dpi": 300, "max_scale": 2.0}},
+        {"op": "clahe", "params": {"clip_limit": 1.6, "tile_grid_size": [8, 8]}},
+        {"op": "sharpen", "params": {"amount": 0.65, "radius": 1.0}}
+      ]
+    },
+    "faint_text": {
+      "description": "Boosts faded toner/ink via percentile contrast stretch, CLAHE, and tuned adaptive thresholding.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "deskew", "params": {"max_angle_deg": 10.0}},
+        {"op": "contrast_stretch", "params": {"low_pct": 1.5, "high_pct": 98.5}},
+        {"op": "clahe", "params": {"clip_limit": 2.4, "tile_grid_size": [8, 8]}},
+        {"op": "adaptive_threshold", "params": {"block_size": 41, "c_val": 18}}
+      ]
+    },
+    "noisy_background": {
+      "description": "Suppresses scan speckle/JPEG ringing with bilateral denoising before Otsu binarization.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "deskew", "params": {"max_angle_deg": 10.0}},
+        {"op": "denoise", "params": {"method": "bilateral", "d": 5, "sigma_color": 35, "sigma_space": 35}},
+        {"op": "otsu_threshold", "params": {}}
+      ]
+    },
+    "skewed_page": {
+      "description": "Applies auto-orientation check and sub-degree deskewing while logging exact affine matrix.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "rotate_90", "params": {"angle_deg": 0}},
+        {"op": "deskew", "params": {"max_angle_deg": 12.0}}
+      ]
+    },
+    "low_contrast_text": {
+      "description": "Enhances weak gray-on-gray text with CLAHE and linear contrast stretching without hard binarization.",
+      "steps": [
+        {"op": "grayscale"},
+        {"op": "contrast_stretch", "params": {"low_pct": 2.0, "high_pct": 97.5}},
+        {"op": "clahe", "params": {"clip_limit": 2.8, "tile_grid_size": [8, 8]}}
+      ]
+    }
+  }
+}
