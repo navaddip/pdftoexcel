@@ -112,6 +112,8 @@ def _load_job(job_id: str) -> Optional[Dict[str, Any]]:
                        crops=_crops_from(log["cards"]), filename=job["filename"] or log.get("pdf", ""))
             job["progress"] = {"stage": "DONE", "percentage": 100.0,
                                "message": f"{log['verdict']}: {log['rows']} rows, {log['yellow_cells']} yellow cells"}
+    if job["status"] == "completed" and job["result"] is None:
+        job.update(status="failed", error="The results of this job are missing (no run_log.json). Upload the PDF again.")
     if job["status"] in ("queued", "processing"):
         job.update(status="failed", error="The server restarted during this conversion. Upload the PDF again.")
     if job["status"] == "failed":
