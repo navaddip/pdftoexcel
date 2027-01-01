@@ -1,7 +1,7 @@
 """Trained field reader (third vote, veto only) for Serial No, Age, Gender and House No.
 
 A small CRNN (convolutions + BiLSTM, CTC loss) is trained by backpropagation on field crops the engine had already
-confirmed with two agreeing OCR engines, plus human edits (`training/train_fieldnet.py`). It is exported to ONNX
+confirmed with two agreeing OCR engines, plus human edits (`tools/train_fieldnet.py`). It is exported to ONNX
 and run here with onnxruntime (already installed for RapidOCR), so the page workers do not load PyTorch.
 
 Rule (owner's choice, CLAUDE.md): the model NEVER sets a value. A value is still accepted only when Tesseract and
