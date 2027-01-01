@@ -18,8 +18,8 @@
 
     <section class="card" id="uploadCard">
       <label class="drop" id="drop">
-        <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
-        <span id="dropText">Drop a roll PDF here or click to choose</span>
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+        <span id="dropText">Drop roll PDFs here or click to choose (one or many)</span>
         <span class="muted small" id="limits"></span>
       </label>
       <div class="row">
@@ -90,10 +90,12 @@
     <section class="card hidden" id="errorCard"><strong>Conversion failed.</strong> <span id="errorMsg"></span></section>
 
     <section class="card" id="jobsCard">
-      <div class="row"><h3>Recent jobs</h3><button id="jobsRefresh" class="ghost">Refresh</button></div>
-      <p class="muted small">Kept on this computer in <code>jobs_output/</code> until you delete them. Job links are not passwords: keep them private.</p>
-      <table class="jobs"><thead><tr><th>File</th><th>Status</th><th>Rows</th><th>Yellow</th><th>Edits</th><th></th></tr></thead>
-        <tbody id="jobsBody"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody></table>
+      <div class="row"><div><h3>Jobs</h3> <span class="muted small" id="jobsSummary"></span></div>
+        <div class="actions"><button id="jobsAll" class="ghost">Select all finished</button>
+          <button id="jobsZip" class="ghost">Download selected (ZIP)</button><button id="jobsRefresh" class="ghost">Refresh</button></div></div>
+      <p class="muted small">PDFs are converted one at a time in upload order; the queue continues after a server restart. Everything is kept on this computer in <code>jobs_output/</code> until you delete it. Job links are not passwords: keep them private.</p>
+      <table class="jobs"><thead><tr><th></th><th>File</th><th>Status</th><th>Rows</th><th>Yellow</th><th>Edits</th><th></th></tr></thead>
+        <tbody id="jobsBody"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody></table>
     </section>
   </main>
   <script src="/static/app.js"></script>
