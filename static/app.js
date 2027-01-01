@@ -6,6 +6,8 @@
   const COLUMNS = ["Serial No", "Voter ID", "Name", "Father Name", "House No", "Age", "Gender", "Other Relation", "Status"];
   let file = null;
   let jobId = null;
+  let maxMb = 50;
+  let lastResult = null;
 
   // fetch that never throws: {ok, status, body}; body.detail carries the error text for the person
   const api = async (url, opts) => {
@@ -21,8 +23,9 @@
   const pick = (f) => {
     if (!f) return;
     if (!f.name.toLowerCase().endsWith(".pdf")) { $("dropText").textContent = "Please choose a PDF file"; return; }
+    if (f.size > maxMb * 1024 * 1024) { $("dropText").textContent = `${f.name} is ${(f.size / 1048576).toFixed(1)} MiB; the limit is ${maxMb} MiB. Split the PDF.`; return; }
     file = f;
-    $("dropText").textContent = f.name;
+    $("dropText").textContent = `${f.name} (${(f.size / 1048576).toFixed(1)} MiB)`;
     $("convertBtn").disabled = false;
   };
   $("fileInput").addEventListener("change", (e) => pick(e.target.files[0]));
@@ -36,14 +39,17 @@
   $("convertBtn").addEventListener("click", async () => {
     if (!file) return;
     $("convertBtn").disabled = true;
-    ["resultCard", "errorCard", "approvalCard"].forEach((id) => $(id).classList.add("hidden"));
+    ["resultCard", "errorCard", "approvalCard", "newBtn"].forEach((id) => $(id).classList.add("hidden"));
+    $("saveStatus").classList.add("hidden");
+    startTimer();
     $("progressCard").classList.remove("hidden");
     $("progFile").textContent = file.name;
     const fd = new FormData();
     fd.append("file", file);
     const res = await api("/api/convert", { method: "POST", body: fd });
-    if (!res.ok) { showError(errText(res)); return; }
+    if (!res.ok) { stopTimer(); showError(errText(res)); return; }
     setJob(res.body.job_id);
+    loadJobs();
     poll();
   });
 
@@ -51,6 +57,8 @@
     $("errorCard").classList.remove("hidden");
     $("errorMsg").textContent = msg;
     $("convertBtn").disabled = false;
+    $("newBtn").classList.remove("hidden");
+    stopTimer();
   };
 
   const poll = async () => {
@@ -64,9 +72,10 @@
     $("progBar").style.width = `${pct}%`;
     $("progPct").textContent = `${pct}%`;
     $("progMsg").textContent = p.message || "";
-    if (job.status === "completed") { render(job.result); $("convertBtn").disabled = !file; return; }
+    if (job.status === "completed") { stopTimer(); render(job.result); $("convertBtn").disabled = !file; $("newBtn").classList.remove("hidden"); loadJobs(); return; }
     if (job.status === "needs_approval") { renderApproval(job.result); return; }
-    if (job.status === "failed") { showError(job.error || "unknown error"); return; }
+    if (job.status === "failed") { showError(job.error || "unknown error"); loadJobs(); return; }
+    if (!timer) startTimer();
     setTimeout(poll, 1000);
   };
 
@@ -82,6 +91,74 @@
       poll();
     };
   };
+
+  // ---- timer, engines, recent jobs, reset, delete -------------------------------------------------------------
+  let timer = null;
+  let t0 = 0;
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const startTimer = () => {
+    stopTimer();
+    t0 = Date.now();
+    $("progTime").textContent = "0:00";
+    timer = setInterval(() => { $("progTime").textContent = fmt((Date.now() - t0) / 1000); }, 500);
+  };
+  const stopTimer = () => { if (timer) clearInterval(timer); timer = null; };
+
+  const loadHealth = async () => {
+    const r = await api("/api/health");
+    const h = r.body || {};
+    if (h.max_upload_mb) { maxMb = h.max_upload_mb; $("limits").textContent = `Up to ${h.max_upload_mb} MiB and ${h.max_pages} pages`; }
+    const e = $("engines");
+    e.className = `engines ${h.ok ? "ok" : "bad"}`;
+    e.textContent = h.ok ? `Tesseract ${h.tesseract} · RapidOCR ready · ${h.workers} workers`
+      : `Engine problem: ${[h.tesseract, h.rapidocr, h.detail].filter((x) => x && !/^\d/.test(x) && x !== "installed").join("; ") || "server not reachable"}`;
+  };
+
+  const loadJobs = async () => {
+    const r = await api("/api/jobs");
+    if (!r.ok) { $("jobsBody").innerHTML = `<tr><td colspan="6" class="err">${esc(errText(r))}</td></tr>`; return; }
+    const jobs = r.body.jobs || [];
+    $("jobsBody").innerHTML = jobs.length ? jobs.map((j) =>
+      `<tr${j.job_id === jobId ? ' class="current"' : ""}><td>${esc(j.filename)}</td>` +
+      `<td><span class="tag ${j.verdict === "VERIFIED" ? "ok" : (j.status === "failed" ? "bad" : "")}">${esc(j.verdict || j.status)}</span></td>` +
+      `<td>${esc(j.rows ?? "-")}</td><td>${esc(j.yellow_cells ?? "-")}</td><td>${esc(j.human_edits ?? "-")}</td>` +
+      `<td class="right"><button class="ghost" data-open="${esc(j.job_id)}">Open</button> ` +
+      `<button class="ghost danger" data-del="${esc(j.job_id)}">Delete</button></td></tr>`).join("")
+      : '<tr><td colspan="6" class="muted">No jobs yet.</td></tr>';
+    $("jobsBody").querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => openJob(b.dataset.open); });
+    $("jobsBody").querySelectorAll("[data-del]").forEach((b) => { b.onclick = () => deleteJob(b.dataset.del); });
+  };
+  $("jobsRefresh").onclick = loadJobs;
+
+  const reset = () => {
+    stopTimer();
+    file = null;
+    jobId = null;
+    history.replaceState(null, "", location.pathname);
+    ["resultCard", "errorCard", "approvalCard", "progressCard", "newBtn", "saveStatus"].forEach((id) => $(id).classList.add("hidden"));
+    $("fileInput").value = "";
+    $("dropText").textContent = "Drop a roll PDF here or click to choose";
+    $("convertBtn").disabled = true;
+    $("rowQuery").value = "";
+    $("rowResults").innerHTML = "";
+    window.scrollTo(0, 0);
+  };
+  $("newBtn").onclick = reset;
+
+  const openJob = (id) => {
+    reset();
+    setJob(id);
+    poll();
+  };
+
+  const deleteJob = async (id) => {
+    if (!confirm("Delete this job? The uploaded PDF, the workbook, the card images and all human edits are removed from this computer. This cannot be undone.")) return;
+    const r = await api(`/api/job/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!r.ok) { alert(`Not deleted: ${errText(r)}`); return; }
+    if (id === jobId) reset();
+    loadJobs();
+  };
+  $("deleteBtn").onclick = () => jobId && deleteJob(jobId);
 
   // ---- editing ---------------------------------------------------------------------------------------------
   const status = (text, kind, retry) => {
@@ -201,9 +278,22 @@
     $("checksBody").innerHTML = (res.checks || []).map((c) =>
       `<tr><td>${esc(c.check)}</td><td>${esc(c.expected)}</td><td>${esc(c.extracted)}</td>` +
       `<td class="${c.result === "PASS" ? "pass" : (c.result === "FAIL" ? "fail" : "")}">${esc(c.result)}</td><td>${esc(c.note)}</td></tr>`).join("");
+    lastResult = res;
+    const perCol = {};
+    res.unresolved.forEach((u) => { perCol[u.column] = (perCol[u.column] || 0) + 1; });
+    const sel = $("yellowFilter");
+    const want = perCol[sel.value] ? sel.value : "";
+    sel.innerHTML = '<option value="">all columns</option>' + COLUMNS.filter((c) => perCol[c]).map((c) =>
+      `<option value="${esc(c)}"${c === want ? " selected" : ""}>${esc(c)} (${perCol[c]})</option>`).join("");
+    $("yellowChips").innerHTML = COLUMNS.filter((c) => perCol[c]).map((c) =>
+      `<button class="chip${c === want ? " on" : ""}" data-col="${esc(c)}">${esc(c)} <b>${perCol[c]}</b></button>`).join("");
+    $("yellowChips").querySelectorAll(".chip").forEach((b) => {
+      b.onclick = () => { sel.value = sel.value === b.dataset.col ? "" : b.dataset.col; render(lastResult); };
+    });
+    const shown = want ? res.unresolved.filter((u) => u.column === want) : res.unresolved;
     $("unresolvedTitle").textContent = `Yellow cells (${res.unresolved.length})`;
     const byCard = new Map();
-    res.unresolved.forEach((u) => {
+    shown.forEach((u) => {
       const k = `${u.page}_${u.card}`;
       if (!byCard.has(k)) byCard.set(k, { ...u, items: [] });
       byCard.get(k).items.push(u);
@@ -216,6 +306,9 @@
   };
 
   // back to the same job after a reload or a server restart
+  $("yellowFilter").onchange = () => lastResult && render(lastResult);
+  loadHealth();
+  loadJobs();
   const m = location.hash.match(/job=([A-Za-z0-9_-]+)/);
   if (m) { jobId = decodeURIComponent(m[1]); poll(); }
 })();
