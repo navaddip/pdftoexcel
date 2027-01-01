@@ -9,7 +9,9 @@ person (POST /api/edit/{job_id}); the edit is saved to `human_edits.json` first 
 """
 
 import json
+import os
 import re
+import shutil
 import threading
 import time
 import traceback
@@ -42,6 +44,8 @@ for _d in (STATIC_DIR, UPLOADS_DIR, JOBS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_PDF_BYTES = int(float(os.getenv("PDF2XL_MAX_MB", "50")) * 1024 * 1024)   # upload limit (default 50 MiB)
+MAX_PAGES = int(os.getenv("PDF2XL_MAX_PAGES", "300"))
 NO_CACHE = {"Cache-Control": "no-store, max-age=0"}
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOB_KEYS = ("job_id", "filename", "status", "error", "pdf_path", "output_dir", "output_file", "samples", "created")
@@ -184,7 +188,8 @@ async def start_conversion(file: UploadFile = File(...)):
     """Upload one Electoral Roll PDF; extraction, re-checks and verification run automatically."""
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    content = await file.read()
+    content = await file.read(MAX_PDF_BYTES + 1)
+    _check_pdf(content)
     job_id = uuid.uuid4().hex[:8]
     up = UPLOADS_DIR / job_id
     up.mkdir(parents=True, exist_ok=True)
@@ -198,6 +203,67 @@ async def start_conversion(file: UploadFile = File(...)):
     _save_job(jobs_db[job_id])
     threading.Thread(target=_run_job, args=(job_id,), daemon=True).start()
     return JSONResponse({"job_id": job_id, "filename": jobs_db[job_id]["filename"], "status": "queued"})
+
+
+def _check_pdf(content: bytes) -> int:
+    """Reject what the engine cannot read before a job is created. Returns the page count."""
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail=f"The PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MiB. Split it and convert the parts.")
+    if b"%PDF" not in content[:1024]:
+        raise HTTPException(status_code=400, detail="This file is not a PDF (no %PDF marker at the start).")
+    import pymupdf
+
+    try:
+        with pymupdf.open(stream=content, filetype="pdf") as doc:
+            if doc.needs_pass:
+                raise HTTPException(status_code=422, detail="The PDF is password protected. Unlock it first.")
+            pages = len(doc)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"The PDF cannot be opened: {exc}")
+    if not 1 <= pages <= MAX_PAGES:
+        raise HTTPException(status_code=422, detail=f"The PDF has {pages} pages; 1 to {MAX_PAGES} are supported.")
+    return pages
+
+
+@app.get("/api/health")
+def health():
+    """Smoke test without personal data: versions and whether both OCR engines are installed."""
+    info: Dict[str, Any] = {"ok": True, "version": app.version, "max_upload_mb": MAX_PDF_BYTES // (1024 * 1024),
+                            "max_pages": MAX_PAGES}
+    try:
+        import pytesseract
+
+        from src.config import TESSERACT_CMD
+        if TESSERACT_CMD:
+            pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+        info["tesseract"] = str(pytesseract.get_tesseract_version())
+    except Exception as exc:
+        info.update(ok=False, tesseract=f"not available: {exc}")
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+
+        info["rapidocr"] = "installed"
+    except Exception as exc:
+        info.update(ok=False, rapidocr=f"not available: {exc}")
+    from src.engine.run import default_workers
+
+    info["workers"] = default_workers()
+    return JSONResponse(info, status_code=200 if info["ok"] else 503)
+
+
+@app.delete("/api/job/{job_id}")
+def delete_job(job_id: str):
+    """Remove a job and every file it made (uploaded PDF, workbook, crops, logs, human edits). Cannot be undone."""
+    job = _get_job(job_id)
+    if job["status"] in ("queued", "processing"):
+        raise HTTPException(status_code=409, detail="The job is still running; delete it when it has finished.")
+    for d in (JOBS_DIR / job_id, UPLOADS_DIR / job_id):
+        if d.exists():
+            shutil.rmtree(d)
+    jobs_db.pop(job_id, None)
+    return JSONResponse({"ok": True, "deleted": job_id})
 
 
 @app.get("/api/status/{job_id}")
@@ -217,7 +283,11 @@ def list_jobs():
                 continue
     items = sorted(jobs_db.values(), key=lambda j: -(j.get("created") or 0))
     return JSONResponse({"jobs": [{"job_id": j["job_id"], "filename": j["filename"], "status": j["status"],
-                                   "verdict": (j.get("result") or {}).get("verdict")} for j in items[:25]]})
+                                   "created": j.get("created"),
+                                   "verdict": (j.get("result") or {}).get("verdict"),
+                                   "rows": (j.get("result") or {}).get("rows"),
+                                   "yellow_cells": (j.get("result") or {}).get("yellow_cells"),
+                                   "human_edits": (j.get("result") or {}).get("human_edits")} for j in items[:25]]})
 
 
 @app.get("/api/download/{job_id}")
@@ -237,7 +307,11 @@ def download(job_id: str):
     path = Path(job["output_file"])
     if not path.exists():
         raise HTTPException(status_code=404, detail="Workbook not found.")
-    return FileResponse(path, filename=path.name, media_type=XLSX_MIME, headers=NO_CACHE)
+    r = job.get("result") or {}
+    counts = {"X-Verdict": r.get("verdict"), "X-Rows": r.get("rows"), "X-Active": r.get("active"),
+              "X-Deleted": r.get("deleted"), "X-Yellow-Cells": r.get("yellow_cells"), "X-Human-Edits": r.get("human_edits")}
+    headers = {**NO_CACHE, **{k: str(v) for k, v in counts.items() if v is not None}}
+    return FileResponse(path, filename=path.name, media_type=XLSX_MIME, headers=headers)
 
 
 def _edit_response(job: Dict[str, Any], res: Dict[str, Any]) -> JSONResponse:
