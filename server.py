@@ -32,7 +32,7 @@ from src.security import configure_secure_logging
 
 configure_secure_logging()
 
-app = FastAPI(title="Electoral Roll PDF to Excel", version="3.1.1")
+app = FastAPI(title="Electoral Roll PDF to Excel", version="3.2.0")
 app.include_router(review_v2_router)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
