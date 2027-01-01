@@ -327,7 +327,11 @@ def delete_job(job_id: str):
         raise HTTPException(status_code=409, detail="The job is still running; delete it when it has finished.")
     for d in (JOBS_DIR / job_id, UPLOADS_DIR / job_id):
         if d.exists():
-            shutil.rmtree(d)
+            try:
+                shutil.rmtree(d)
+            except PermissionError as exc:
+                raise HTTPException(status_code=409, detail=f"A file of this job is open in another program "
+                                                            f"(close it, e.g. the workbook in Excel, and delete again): {Path(exc.filename or '').name}")
     jobs_db.pop(job_id, None)
     return JSONResponse({"ok": True, "deleted": job_id})
 
