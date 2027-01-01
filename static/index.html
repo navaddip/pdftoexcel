@@ -8,21 +8,28 @@
 </head>
 <body>
   <main class="wrap">
-    <header>
-      <h1>Electoral Roll PDF to Excel</h1>
-      <p class="sub">One PDF in, one workbook out. Extraction, re-checks and count verification run automatically.</p>
+    <header class="top">
+      <div>
+        <h1>Electoral Roll PDF to Excel</h1>
+        <p class="sub">One PDF in, one workbook out. Extraction, re-checks and count verification run on this computer.</p>
+      </div>
+      <div class="engines" id="engines" title="Both OCR engines must be installed: a value is accepted only when they agree">Checking engines...</div>
     </header>
 
     <section class="card" id="uploadCard">
       <label class="drop" id="drop">
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
         <span id="dropText">Drop a roll PDF here or click to choose</span>
+        <span class="muted small" id="limits"></span>
       </label>
-      <button id="convertBtn" class="primary" disabled>Convert to Excel</button>
+      <div class="row">
+        <button id="convertBtn" class="primary" disabled>Convert to Excel</button>
+        <button id="newBtn" class="ghost hidden">New file</button>
+      </div>
     </section>
 
     <section class="card hidden" id="progressCard">
-      <div class="row"><strong id="progFile"></strong><span id="progPct">0%</span></div>
+      <div class="row"><strong id="progFile"></strong><span><span id="progTime" class="muted"></span> <span id="progPct">0%</span></span></div>
       <div class="bar"><div id="progBar"></div></div>
       <div class="muted" id="progMsg">Starting...</div>
     </section>
@@ -30,24 +37,43 @@
     <section class="card hidden" id="resultCard">
       <div class="row">
         <div><span class="verdict" id="verdict"></span> <span class="muted" id="resultFile"></span></div>
-        <button id="downloadBtn" class="primary">Download Excel</button>
+        <div class="actions">
+          <button id="deleteBtn" class="ghost danger" title="Remove the uploaded PDF, workbook, crops and edits from this computer">Delete job</button>
+          <button id="downloadBtn" class="primary">Download Excel</button>
+        </div>
       </div>
       <div class="savestatus hidden" id="saveStatus" role="status"></div>
       <div class="stats" id="stats"></div>
       <h3>Checks</h3>
       <table class="checks"><thead><tr><th>Check</th><th>Expected</th><th>Extracted</th><th>Result</th><th>Detail</th></tr></thead>
         <tbody id="checksBody"></tbody></table>
-      <h3 id="unresolvedTitle">Yellow cells</h3>
+
+      <div class="row"><h3 id="unresolvedTitle">Yellow cells</h3>
+        <label class="muted small">Show <select id="yellowFilter"><option value="">all columns</option></select></label></div>
       <p class="muted">Cells that neither the extraction nor the re-verification agent could confirm with two agreeing engines.
         Type the value you see on the card (or choose "card prints nothing" / "unreadable") and press Save: it is recorded as a human edit, the counts are checked again
         and the same workbook is rewritten. The verdict becomes VERIFIED only when no yellow cell is left and every check passes.</p>
+      <div class="chips" id="yellowChips"></div>
       <div id="unresolved"></div>
+
       <h3>Edit any row</h3>
       <p class="muted">Find a row by serial number, page/card (e.g. 3/1), Voter ID or part of the name, correct any of its
         9 values and press Save. Rows are saved by page and card, so a wrong serial can be fixed too. Edits are kept in the
         job folder and survive a server restart.</p>
       <div class="row search"><input id="rowQuery" placeholder="serial, page/card, Voter ID or name"><button id="rowFind">Find</button></div>
       <div id="rowResults"></div>
+
+      <details class="guide">
+        <summary>How to check a result before sending it</summary>
+        <ul>
+          <li>Compare the first and last rows of every page with the PDF; a complete row count can still hide a wrong serial.</li>
+          <li>Gaps in Serial No can be correct (deleted or shifted entries). Serials are never renumbered.</li>
+          <li>Deleted voters are in the sheet with Status = Deleted; the Active count must equal the printed net total.</li>
+          <li>Father Name is blank on purpose when the card prints Husband, Mother or Other: that name is in Other Relation.</li>
+          <li>Voter ID and House No are text: leading zeros, slashes and letters are kept. A valid-looking Voter ID can still have one wrong digit.</li>
+          <li>Two engines agreeing is strong evidence, not proof: spot-check names against the card image, they are the hardest field.</li>
+        </ul>
+      </details>
     </section>
 
     <section class="card hidden" id="approvalCard">
@@ -59,6 +85,13 @@
     </section>
 
     <section class="card hidden" id="errorCard"><strong>Conversion failed.</strong> <span id="errorMsg"></span></section>
+
+    <section class="card" id="jobsCard">
+      <div class="row"><h3>Recent jobs</h3><button id="jobsRefresh" class="ghost">Refresh</button></div>
+      <p class="muted small">Kept on this computer in <code>jobs_output/</code> until you delete them. Job links are not passwords: keep them private.</p>
+      <table class="jobs"><thead><tr><th>File</th><th>Status</th><th>Rows</th><th>Yellow</th><th>Edits</th><th></th></tr></thead>
+        <tbody id="jobsBody"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody></table>
+    </section>
   </main>
   <script src="/static/app.js"></script>
 </body>
