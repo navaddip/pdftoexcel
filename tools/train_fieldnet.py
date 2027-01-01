@@ -31,6 +31,7 @@ from src.engine import fieldnet as FN  # noqa: E402
 
 COL = {"serial": "Serial No", "age": "Age", "gender": "Gender", "house": "House No"}
 MAX_FALSE_VETO = 0.002          # at most 0.2 % of confirmed cells may be sent back to yellow by the model
+MIN_ACCURACY = 0.97             # a field gets a veto only if the model reads >= 97 % of held-out values exactly
 
 
 def accepted(cell):
@@ -134,7 +135,8 @@ def choose_thresholds(res):
         n = len(r)
         acc = sum(FN.norm(k, t) == FN.norm(k, l) for _, l, t, _, _ in r) / n
         best = None
-        for thr in [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999]:
+        candidates = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999] if acc >= MIN_ACCURACY else []
+        for thr in candidates:
             false_veto = sum(1 for _, l, t, c, _ in r if c >= thr and FN.norm(k, t) != FN.norm(k, l)) / n
             if false_veto <= MAX_FALSE_VETO:
                 best = thr
@@ -201,7 +203,7 @@ def main():
     torch.onnx.export(model, dummy, str(out), input_names=["image"], output_names=["logp"], opset_version=17,
                       dynamic_axes={"image": {0: "n", 3: "w"}, "logp": {0: "n", 1: "t"}}, dynamo=False)
     meta = {"alphabet": FN.ALPHABET, "height": FN.HEIGHT, "thresholds": thresholds, "validation": report,
-            "max_false_veto": MAX_FALSE_VETO, "train_rolls": [d.name for d in rolls if not is_val(d)],
+            "max_false_veto": MAX_FALSE_VETO, "min_accuracy": MIN_ACCURACY, "train_rolls": [d.name for d in rolls if not is_val(d)],
             "val_rolls": [d.name for d in rolls if is_val(d)], "train_crops": len(train), "val_crops": len(val),
             "epochs": a.epochs, "trained_at": time.strftime("%Y-%m-%d %H:%M")}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
