@@ -119,6 +119,15 @@ def test_server_errors_are_json_not_plain_text(job):
     assert r.status_code == 500 and r.json()["detail"] == "Server error: RuntimeError: disk full"
 
 
+def test_completed_job_without_results_is_reported(tmp_path):
+    out = tmp_path / "gone0001"
+    out.mkdir()
+    (out / "job.json").write_text(json.dumps({"job_id": "gone0001", "filename": "t.pdf", "status": "completed"}), encoding="utf-8")
+    with mock.patch.object(server, "JOBS_DIR", tmp_path), mock.patch.dict(server.jobs_db, clear=True):
+        st = TestClient(server.app).get("/api/status/gone0001").json()
+    assert st["status"] == "failed" and "missing" in st["error"]
+
+
 def test_conversion_interrupted_by_restart_is_reported(tmp_path):
     out = tmp_path / "dead0001"
     out.mkdir()
