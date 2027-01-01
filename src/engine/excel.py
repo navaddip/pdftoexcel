@@ -10,6 +10,9 @@ from openpyxl.utils import get_column_letter
 from src.engine.reconcile import COLUMNS
 
 YELLOW = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
+# red zone: every Deleted row is light red; its cells that could not be confirmed are darker red (no fix needed)
+DELETED_ROW = PatternFill(start_color="FDE2E2", end_color="FDE2E2", fill_type="solid")
+DELETED_UNREAD = PatternFill(start_color="F4A6A6", end_color="F4A6A6", fill_type="solid")
 HEADER_FILL = PatternFill(start_color="1F3864", end_color="1F3864", fill_type="solid")
 PASS_FILL = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
 FAIL_FILL = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
@@ -43,14 +46,22 @@ def write_workbook(path: Path, cards: List[Dict[str, Any]], rec: Dict[str, Any],
         c.fill = HEADER_FILL
         c.alignment = Alignment(horizontal="center")
     unresolved_list: List[Dict[str, Any]] = []
+    red_list: List[Dict[str, Any]] = []
     for ri, card in enumerate(cards, start=2):
         flags = row_flags(card, extra_flags)
+        deleted = card["values"].get("Status") == "Deleted"
+        red = card.get("deleted_unread") or {}
         for ci, col in enumerate(COLUMNS, start=1):
             cell = ws.cell(ri, ci, _cell_value(col, card["values"][col]))
             if col in TEXT_COLS:
                 cell.number_format = "@"
-            if card.get("unreadable") or col in flags:
+            if col in flags or (card.get("unreadable") and not deleted):
                 cell.fill = YELLOW
+            elif deleted:
+                cell.fill = DELETED_UNREAD if (col in red or card.get("unreadable")) else DELETED_ROW
+        for col, why in red.items():
+            red_list.append({"row": ri, "serial": card["values"]["Serial No"], "page": card["page"], "card": card["card_index"],
+                             "column": col, "value": card["values"].get(col, ""), "reason": why})
         for col, why in flags.items():
             unresolved_list.append({
                 "row": ri, "serial": card["values"]["Serial No"], "page": card["page"], "card": card["card_index"],
@@ -65,9 +76,9 @@ def write_workbook(path: Path, cards: List[Dict[str, Any]], rec: Dict[str, Any],
     ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{max(1, len(cards) + 1)}"
 
     ck = wb.create_sheet("Check")
-    _write_check(ck, rec, cover, summary, unresolved_list, meta)
+    _write_check(ck, rec, cover, summary, unresolved_list, meta, red_list)
     wb.save(str(path))
-    return {"unresolved": unresolved_list}
+    return {"unresolved": unresolved_list, "red": red_list}
 
 
 def _reads_for(card: Dict[str, Any], col: str) -> str:
@@ -80,7 +91,7 @@ def _reads_for(card: Dict[str, Any], col: str) -> str:
     return "; ".join(f"{m}={v!r}" for m, v in card["cells"][key]["reads"])
 
 
-def _write_check(ws, rec, cover, summary, unresolved_list, meta):
+def _write_check(ws, rec, cover, summary, unresolved_list, meta, red_list=()):
     bold = Font(bold=True)
     ws["A1"] = "Verdict"
     ws["A1"].font = bold
@@ -160,6 +171,17 @@ def _write_check(ws, rec, cover, summary, unresolved_list, meta):
     for u in unresolved_list:
         r += 1
         for ci, key in enumerate(["row", "serial", "page", "card", "column", "value", "reason", "reads"], start=1):
+            ws.cell(r, ci, u[key])
+
+    r += 2
+    ws.cell(r, 1, f"Deleted rows: cells not confirmed ({len(red_list)}) - red zone, not needed for VERIFIED").font = bold
+    ws.cell(r, 1).fill = DELETED_UNREAD
+    r += 1
+    ws.cell(r, 1, "Deleted voters are listed (light red rows). A doubtful value on a deleted row is of no use, so it is "
+                  "marked red instead of yellow; Serial No and Status of deleted rows are still checked (yellow if doubtful).")
+    for u in red_list:
+        r += 1
+        for ci, key in enumerate(["row", "serial", "page", "card", "column", "value", "reason"], start=1):
             ws.cell(r, ci, u[key])
     for ci, w in enumerate([44, 22, 22, 14, 60, 18, 40, 90], start=1):
         ws.column_dimensions[get_column_letter(ci)].width = w

@@ -78,3 +78,7 @@ details.guide { margin-top: 18px; border: 1px solid var(--line); border-radius: 
 details.guide summary { cursor: pointer; font-weight: 600; }
 details.guide li { margin: 4px 0; }
 #jobsCard h3 { margin: 0; }
+.fix .field.red input.y { background: #fde2e2; }
+.legend { display: inline-flex; gap: 12px; font-size: 13px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.legend .ly { background: #ffff00; } .legend .lr { background: #fde2e2; border: 1px solid #f4a6a6; } .legend .lr2 { background: #f4a6a6; }

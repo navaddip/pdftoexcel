@@ -1050,7 +1050,18 @@ def recover_cells(pdf: str, page_res: Dict[int, Dict[str, Any]], tasks: List[Tas
                      "serial": card["values"]["Serial No"], "column": c["column"], "trigger": c["trigger"],
                      "old_value": c["old_value"], "new_value": c["new_value"], "method": c["method"],
                      "crop": c["crop"], "attempts": len(c["attempts"])}
+            veto = ""
             if c["new_value"] is not None and not cell["resolved"]:
+                from src.engine import fieldnet as FN
+
+                # the trained field reader can block the agent's value too (it never sets one)
+                veto = FN.veto_reason(c["key"], {**cell, "value": c["new_value"], "resolved": True, "how": "agent"})
+            if veto:
+                cell["reason"] = veto
+                entry["note"] = veto
+                entry["readings"] = [r for a in c["attempts"] for r in a.get("reads", [])]
+                log["unresolved"].append(entry)
+            elif c["new_value"] is not None and not cell["resolved"]:
                 cell.update(value=c["new_value"], resolved=True, reason="",
                             how=f"agent: {c['method']} (Tesseract and RapidOCR agree)")
                 touched.add((p, c["card_index"]))

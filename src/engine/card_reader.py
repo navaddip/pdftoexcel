@@ -608,6 +608,9 @@ class CardCell:
 ROW_ORDER = ["Serial No", "Voter ID", "Name", "Father Name", "House No", "Age", "Gender", "Other Relation", "Status"]
 
 
+DELETED_STAY_YELLOW = ("Serial No", "Status")
+
+
 def derive_row(card: Dict[str, Any]) -> Dict[str, Any]:
     """
     Workbook values and yellow flags of one card, from its cells (the one place these rules live; used by the
@@ -615,6 +618,8 @@ def derive_row(card: Dict[str, Any]) -> Dict[str, Any]:
     - Father Name only when the relation label says Father; Husband / Mother / Other go to Other Relation.
     - A cell is yellow when it is unresolved, or the relation label is unreadable, or a Father card has no name.
     - A human edit wins over every read and is never yellow (unless the person marked the cell unreadable).
+    - On a Deleted row only Serial No and Status can be yellow; its other doubtful cells go to card["deleted_unread"]
+      (shown red in the workbook, not needed for VERIFIED).
     The card's Status (and a Status flag, if any) is kept as it is.
     """
     cells = card["cells"]
@@ -662,7 +667,15 @@ def derive_row(card: Dict[str, Any]) -> Dict[str, Any]:
         if col in ("Father Name", "Other Relation"):
             unresolved.pop("Father Name", None)
             unresolved.pop("Other Relation", None)
-    card["unresolved"] = {k: unresolved[k] for k in ROW_ORDER if k in unresolved}
+    ordered = {k: unresolved[k] for k in ROW_ORDER if k in unresolved}
+    # Deleted voters: a doubtful Name / Voter ID / House No ... is of no use to anyone, so it is not a yellow cell
+    # (no human fix needed, the agent does not re-read it). It goes to the red zone. Serial No and Status stay yellow
+    # on deleted rows too, because they decide the row counts.
+    red: Dict[str, str] = {}
+    if v["Status"] == "Deleted":
+        red = {k: ordered.pop(k) for k in list(ordered) if k not in DELETED_STAY_YELLOW}
+    card["unresolved"] = ordered
+    card["deleted_unread"] = red
     return card
 
 
@@ -914,7 +927,8 @@ class PageCardReader:
             epic.add("tess", O.slot_text(epi_t[i])[0])
             epic.add("rapid", epi_r[i][0])
             epic.forced = True
-            cards.append({"i": i, "serial": serial, "epic": epic, "cells": {}, "rel_type": "", "lines": det_lines[i]})
+            cards.append({"i": i, "serial": serial, "epic": epic, "cells": {}, "rel_type": "", "lines": det_lines[i],
+                          "ser_img": ser[i]})
 
             # Status from the left badge in the serial box (E/S/R/M/Q = deleted, '#' = modified)
             b_reads = []
@@ -1252,6 +1266,11 @@ class PageCardReader:
             "unreadable": readable_core == 0,
             "ocr_lines": [ln["text"] for ln in c["lines"]],
         }
+        # trained field reader: a veto on confirmed Serial/Age/Gender/House values (never sets a value)
+        from src.engine import fieldnet as FN
+
+        FN.attach(card, {"serial": [c.get("ser_img")], "age": cells["age"].crops, "gender": cells["gender"].crops,
+                         "house": cells["house"].crops})
         derive_row(card)
         if crop_saver is not None:
             card["crop_path"] = crop_saver(card, crop.full_image)

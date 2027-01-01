@@ -217,7 +217,7 @@ def test_cover_candidates_need_table_arithmetic():
 # Workbook
 # ---------------------------------------------------------------------------------------------
 
-def test_workbook_nine_columns_deleted_rows_yellow_and_check_sheet(tmp_path):
+def test_workbook_nine_columns_deleted_rows_red_and_check_sheet(tmp_path):
     cards = [_card(1), _card(2, gender="Female"), _card(3, "Deleted"), _card(4), _card(5, gender="Female"), _card(6, "Deleted")]
     cards[1]["unresolved"] = {"Father Name": "Father Name blank on a Father card"}
     cards[1]["values"]["Father Name"] = ""
@@ -241,11 +241,33 @@ def test_workbook_nine_columns_deleted_rows_yellow_and_check_sheet(tmp_path):
     assert ws.max_row - 1 == 6                                   # every printed serial, deleted included
     assert [ws.cell(r, 9).value for r in range(2, 8)].count("Deleted") == 2
     assert ws.cell(3, 4).fill.start_color.rgb.endswith("FFFF00")   # blank Father Name on a Father card
-    assert all(ws.cell(7, c).fill.start_color.rgb.endswith("FFFF00") for c in range(1, 10))  # unreadable row
+    assert all(ws.cell(7, c).fill.start_color.rgb.endswith("F4A6A6") for c in range(1, 10))  # unreadable Deleted row: red
+    assert all(ws.cell(4, c).fill.start_color.rgb.endswith("FDE2E2") for c in range(1, 10))  # Deleted row: light red
+    assert ws.cell(2, 1).fill.fill_type is None                                             # Active row untouched
     assert ws.cell(5, 4).value in (None, "") and ws.cell(5, 8).value == "Husband: Z"
     assert ws.cell(2, 2).number_format == "@" and ws.cell(2, 5).number_format == "@"
     ck = wb["Check"]
     assert ck["B1"].value == "NOT VERIFIED"
+    assert any(str(c.value).startswith("Deleted rows: cells not confirmed") for row in ck.iter_rows() for c in row)
+
+
+def test_deleted_row_doubtful_cells_are_red_not_yellow():
+    """A doubtful Name / House No on a Deleted row is not yellow; Serial No and Status still are."""
+    from src.engine.card_reader import derive_row
+
+    card = _card(3, "Deleted")
+    card["cells"] = {k: {"value": v, "resolved": True, "reason": "", "how": "", "reads": []}
+                     for k, v in (("serial", "3"), ("epic", "ABC0000003"), ("name", "TEST NAME"), ("rel", "TEST FATHER"),
+                                  ("house", "1-1"), ("age", "30"), ("gender", "Male"))}
+    card["relation_type"] = "Father"
+    for k in ("name", "house", "serial"):
+        card["cells"][k].update(resolved=False, reason="Reads disagree")
+    derive_row(card)
+    assert set(card["unresolved"]) == {"Serial No"}
+    assert set(card["deleted_unread"]) == {"Name", "House No"}
+    card["values"]["Status"] = "Active"                       # the same cells on an Active row stay yellow
+    derive_row(card)
+    assert set(card["unresolved"]) == {"Serial No", "Name", "House No"} and card["deleted_unread"] == {}
 
 
 # ---------------------------------------------------------------------------------------------

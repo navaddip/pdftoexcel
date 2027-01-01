@@ -299,6 +299,7 @@ def run_single_pdf(pdf_path: Any, out_dir: Any, progress: Optional[ProgressFn] =
         "father_cards": len(father_cards),
         "blank_father_on_father_cards": blank_father,
         "yellow_cells": yellow_cells,
+        "deleted_red_cells": len(written.get("red", [])),
         "unreadable_rows": sum(1 for c in cards if c.get("unreadable")),
         "serials_confirmed_by_sequence": seq_confirmed,
         "missing_serials": rec["missing_serials"],
