@@ -74,6 +74,7 @@ def _result_from(res: Dict[str, Any]) -> Dict[str, Any]:
     out["checks"] = res.get("checks") or []
     out["output_name"] = Path(res["output_file"]).name
     out["human_edits"] = sum(len(c.get("human_edits") or {}) for c in cards)
+    out["deleted_red_cells"] = sum(len(c.get("deleted_unread") or {}) for c in cards)
     out["unresolved"] = [
         {"row": i + 2, "page": c["page"], "card": c["card_index"], "serial": c["values"]["Serial No"],
          "status": c["values"]["Status"], "column": col, "value": c["values"].get(col, ""), "reason": why}
@@ -379,6 +380,7 @@ def find_rows(job_id: str, q: str = "", limit: int = 20):
         if hit:
             found.append({"row": i + 2, "page": c["page"], "card": c["card_index"], "values": v,
                           "relation_type": c.get("relation_type", ""), "yellow": c["unresolved"],
+                          "red": c.get("deleted_unread") or {},
                           "human_edited": sorted((c.get("human_edits") or {}).keys())})
             if len(found) >= max(1, min(limit, 100)):
                 break
