@@ -110,3 +110,17 @@ def test_queue_resumes_after_restart(dirs):
         c = TestClient(server.app)
         assert _wait_done(c, ["wait0001"])
     assert order == ["w.pdf"]
+
+
+def test_a_pdf_read_in_the_server_process_is_closed_again(tmp_path):
+    """One-page PDFs (and single-page rescans) are read in this process; the file must not stay open."""
+    import os
+
+    from src.engine.run import _run_pages
+    from src.engine.worker import _STATE
+
+    p = tmp_path / "one.pdf"
+    p.write_bytes(_pdf())
+    _run_pages(str(p), [1], None, "normal", 8, lambda r: None)
+    assert str(p) not in _STATE.get("docs", {})
+    os.remove(p)                                          # Windows refuses this while a handle is open
