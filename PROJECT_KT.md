@@ -1,4 +1,6 @@
-# Project Knowledge Transfer (KT): Electoral Roll PDF to Excel (`v3.1.1`)
+# Project Knowledge Transfer (KT): Electoral Roll PDF to Excel (`v3.2.0`)
+
+> v3.2.0 merges the operator, quality, troubleshooting, privacy and handoff guidance from the SheetLift fork's KT (sections 8-17; what that fork has and this one does not is listed in section 17) and adds upload limits, `/api/health`, count headers on the download, job deletion and a reworked page (engine badge, timer, recent jobs, yellow-cell filter, check guide).
 
 > v3.1.1 fixes saving of human edits: edits are stored in the job folder, survive a server restart, work on any cell of any row, and a workbook locked by Excel no longer loses the edit (see section 3, "Human edits").
 
@@ -62,6 +64,7 @@ Pipeline: **extract → rescan → agent → export → verify** (`run_single_pd
   - `POST /api/rewrite/{job_id}`: Retry writing the workbook after it was locked (same response as an edit).
   - `GET /api/rows/{job_id}?q=`: Find rows to edit by serial, `page/card`, Voter ID or part of a name (values, yellow columns, human-edited columns).
   - `GET /api/sample/{job_id}/{n}` and `POST /api/approve/{job_id}`: sample pages of a file stopped on an unknown layout, and approval to extract it.
+  - `GET /api/health`, `DELETE /api/job/{job_id}`, upload limits and download count headers: see section 10.
 - **Errors**: every error is JSON (`{"detail": ...}`), including unexpected 500s, so the UI can always show the message.
 - **Human edits: storage and behaviour** (`src/engine/human.py`, job folder `jobs_output/<job_id>/`):
   - `job.json`: job metadata (file name, status, paths). On a restart the server rebuilds jobs from the folders; a conversion cut off by the restart is reported as failed ("upload again").
@@ -96,7 +99,7 @@ python main.py "path\to\folder" -o output\batch --workers 8 --fail-on-unverified
 python main.py --edit output\roll 28 12 Name "TEST NAME"
 python main.py --edit output\roll 28 12 "House No" "" --mark blank
 
-# 4. Run automated test suite (v3.1.1: 145 passed + 1 opt-in Booth 23 test skipped)
+# 4. Run automated test suite (v3.2.0: 150 passed + 1 opt-in Booth 23 test skipped, 86 s)
 python -m pytest -v
 $env:RUN_BOOTH23="1"; python -m pytest tests/test_engine.py -k booth23
 ```
@@ -120,7 +123,7 @@ $env:RUN_BOOTH23="1"; python -m pytest tests/test_engine.py -k booth23
 
 All numbers below come from real runs (i7-13700H, 8 workers, mains power unless noted); none are estimates.
 
-- **Pytest Verification (v3.1.1)**: **`145 passed, 1 skipped`** in 180 s (v3.1.0: 130 passed, 1 skipped; with `RUN_BOOTH23=1` 131 passed in 245 s). v3.1.1 adds `tests/test_human_save_api.py` (save then download, 5 edits survive a restart, any row / blank / unreadable, locked Excel, bad job or card id, JSON errors) and storage / lock / re-run tests in `tests/test_human_edit.py`. New: `tests/test_agent.py` (every trigger, page/crash/layout/count recovery, decision rules, stamp variants, Excel rewrite), `tests/test_human_edit.py`, server tests for the edit and approval endpoints.
+- **Pytest Verification (v3.2.0)**: **`150 passed, 1 skipped`** in 86 s (v3.1.1: 145 passed, 1 skipped in 180 s; v3.2.0 adds upload-limit, health, delete and header tests) (v3.1.0: 130 passed, 1 skipped; with `RUN_BOOTH23=1` 131 passed in 245 s). v3.1.1 adds `tests/test_human_save_api.py` (save then download, 5 edits survive a restart, any row / blank / unreadable, locked Excel, bad job or card id, JSON errors) and storage / lock / re-run tests in `tests/test_human_edit.py`. New: `tests/test_agent.py` (every trigger, page/crash/layout/count recovery, decision rules, stamp variants, Excel rewrite), `tests/test_human_edit.py`, server tests for the edit and approval endpoints.
 - **`Booth 23`, v3.1.0 final** (extract → rescan → agent → export → verify):
   - **Runtime**: **`216.3s`** (extraction 118.6 s + agent 97.2 s); v3.0.0 without the agent took `139s`. One run on a throttled machine took 355 s (agent stopped at its 120 s limit and cleared fewer cells).
   - **Completeness**: **`786` rows** (`750 Active`: `375 Male / 375 Female / 0 Third Gender`, plus `36 Deleted`), `0` missing / repeated serials, all count checks PASS.
@@ -153,3 +156,202 @@ The earlier modules remain in the repository (passing unit/integration tests) as
 - **PII Protection**: [`PIIRedactingFilter`](src/security/logging_filter.py) scrubs EPIC IDs, names, and field strings from logger output; [.gitignore](.gitignore) blocks PDFs, crops, SQLite files, and Excel exports (`*.pdf`, `*.xlsx`, `*.xls`, `*.png`, `*.db`, `PDF/`, `uploads/`, `output/`, `jobs_output/`).
 - **Known OCR Limits**: Characters occluded beneath heavy dark `DELETED` stamps on ~150 DPI scans, as well as tight house-number look-alikes (`B`/`8`, `C`/`0`, `Q`/`0`, `I`/`1`), can remain genuinely unreadable for both engines and stay flagged yellow for a human fix in the UI. The agent cannot correct a value both engines misread identically when the image gives no contrary sign.
 - **Git history**: real voter names/IDs that earlier commits had in tests, docs and comments were replaced with synthetic values on `feature/reverify-agent`; they remain in older commits (removing them needs a history rewrite and force push, which Rule 0 forbids without the owner's decision).
+
+---
+
+## 8. Operator Guide
+
+### Which workflow to use
+
+| Need | Use | Notes |
+|---|---|---|
+| Convert one roll and fix the yellow cells | Web page `http://127.0.0.1:8000` | Upload, wait, fix, **Download Excel**. The job stays on this computer until you press **Delete job**. |
+| Convert many rolls unattended | `python main.py <folder> -o output\batch --fail-on-unverified` | One sub-folder per PDF (by file stem). Exit code 1 = missing input, 2 = a roll is NOT VERIFIED or failed. |
+| Fix a cell without the browser | `python main.py --edit OUT_DIR PAGE CARD COLUMN VALUE [--mark blank|unreadable]` | Same rules and storage as the page. |
+| A PDF that is not an Electoral Roll | Not supported | This engine only reads voter-card grids. An unknown layout stops and shows sample pages for approval. |
+
+### Convert and inspect a file
+
+1. Check the badge at the top right: it must say Tesseract and RapidOCR are ready (both engines are needed; a value is accepted only when they agree).
+2. Drop one PDF (up to 50 MiB and 300 pages, not password protected). The timer shows the elapsed time; expect several minutes for a 30-page roll (measure on your machine, see section 12).
+3. Read the verdict and the **Checks** table first: rows, Active, Deleted and M/F/TG must match the first page and the summary page.
+4. Use the chips above **Yellow cells** to work column by column. Compare with the card image, type the value, **Save**. "Card prints nothing" and "unreadable" are valid answers.
+5. Before sending, follow **How to check a result** on the page: first and last row of each page, serial gaps, Father Name blanks, a few names per page.
+
+### The 9-column contract (sheet `Voters`)
+
+| Col | Column | Rule |
+|---|---|---|
+| A | Serial No | Printed serial. Gaps can be legitimate; never renumber. |
+| B | Voter ID | Text. Usually 3 letters + 7 digits. A valid pattern can still have a wrong digit. |
+| C | Name | As printed; check initials, spaces and dots against the card. |
+| D | Father Name | Only when the relation label says Father. Otherwise blank on purpose. |
+| E | House No | Text: leading zeros, slashes, letters and hyphens are kept. |
+| F | Age | Printed age only; never derived. |
+| G | Gender | Printed field only; never inferred from the name. |
+| H | Other Relation | `Husband: NAME`, `Mother: NAME` or `Other: NAME` for non-father relations. |
+| I | Status | `Active` or `Deleted` (deleted voters are included, not dropped). |
+
+Worked example (invented data):
+
+| Serial No | Voter ID | Name | Father Name | House No | Age | Gender | Other Relation | Status |
+|---|---|---|---|---|---|---|---|---|
+| 41 | ABC0000041 | R MIRA | R DEV | 01-7/B | 35 | Female | | Active |
+| 42 | ABC0000042 | S TEST | S SAMPLE | 01-8 | 60 | Male | | Deleted |
+| 43 | ABC0000043 | K ARUN | | 01-9 | 52 | Male | Husband: K SAMPLE | Active |
+
+Row 42 is a stamped deleted card (kept, Status Deleted). Row 43 prints a husband, so Father Name is empty and the name is in Other Relation.
+
+First handover exercise: convert an authorised test roll, then explain why an empty Father Name can be correct and why a complete row count can still hide a serial error.
+
+---
+
+## 9. How a Request Travels
+
+```
+browser (static/index.html + app.js)
+  POST /api/convert ──> server.py: _check_pdf (size, %PDF marker, password, pages) -> uploads/<job>/ + jobs_output/<job>/job.json
+                        thread _run_job (one run at a time, _run_lock)
+                          src/engine/run.py run_single_pdf
+                            1 extract  : worker processes, one page each (pages.py, src/layout_detector.py + voter_card_detector.py card grid, card_reader.py, ocr.py)
+                            2 rescan   : reconcile.py finds pages whose serials/counts do not fit -> read again
+                            3 agent    : agent.py re-reads only failed cells (both engines on a new crop)
+                            4 export   : excel.py -> ~saving_<name>.xlsx, reopen + compare, replace
+                          run_log.json, crops/, agent_crops/
+  GET /api/status/<job> (poll every second) -> verdict, checks, yellow cells
+  POST /api/edit/<job> -> human.py: validate -> human_edits.json -> reconcile -> rewrite workbook
+  GET /api/download/<job> -> <pdf_name>_voters.xlsx (no-store)
+```
+
+Everything runs on the local machine; no page image, text or workbook leaves it. Debugging shortcut: `python main.py` exercises exactly the same engine without the browser.
+
+---
+
+## 10. API Reference, Limits and Smoke Test
+
+| Route | Purpose |
+|---|---|
+| `GET /` | The page. |
+| `GET /api/health` | Versions, Tesseract version, RapidOCR installed, workers, upload limits. 503 if an engine is missing. No personal data. |
+| `POST /api/convert` | Multipart `file`. 400 not a PDF, 413 too large, 422 password protected / cannot be opened / page count outside 1..300. Returns `job_id`. |
+| `GET /api/status/{job_id}` | Progress, then the result (verdict, checks, counts, yellow cells). |
+| `GET /api/jobs` | The 25 most recent jobs (also those from before a restart). |
+| `GET /api/download/{job_id}` | The workbook. Headers `X-Verdict`, `X-Rows`, `X-Active`, `X-Deleted`, `X-Yellow-Cells`, `X-Human-Edits`; `Cache-Control: no-store`. 409 if Excel has the file locked after an unsaved rewrite. |
+| `POST /api/edit/{job_id}` | Human edits (section 3). |
+| `POST /api/rewrite/{job_id}` | Retry writing after a lock. |
+| `GET /api/rows/{job_id}?q=` | Find rows to edit. |
+| `GET /api/card-image/{job_id}/{page}/{card}` | Card crop. |
+| `GET /api/sample/{job_id}/{n}`, `POST /api/approve/{job_id}` | Unknown-layout approval. |
+| `DELETE /api/job/{job_id}` | Remove the job folder and the uploaded PDF. 409 while running. Cannot be undone. |
+
+Limits: `PDF2XL_MAX_MB` (default 50), `PDF2XL_MAX_PAGES` (default 300). None of the count headers measure transcription accuracy.
+
+Smoke test (PowerShell, no personal data needed for the first call):
+
+```powershell
+curl.exe -s http://127.0.0.1:8000/api/health
+curl.exe -s -F "file=@path\to\authorised_test_roll.pdf" http://127.0.0.1:8000/api/convert     # -> {"job_id": ...}
+curl.exe -s http://127.0.0.1:8000/api/status/<job_id>
+curl.exe -s -D headers.txt -o test_voters.xlsx http://127.0.0.1:8000/api/download/<job_id>
+```
+
+---
+
+## 11. Quality: Verify Every Voter
+
+Agreement between Tesseract and RapidOCR is strong evidence, not proof: both can misread the same way. A release claim needs a reviewed reference.
+
+1. **Inventory**: hash each PDF, note duplicates, count pages, give each document a stable key. Reserve unseen documents *before* changing code.
+2. **Establish truth**: transcribe the printed cards independently (page, card position, serial, all 9 values, deleted or not). A second reviewer resolves disagreements.
+3. **Check structure**: one `Voters` sheet with the 9 exact headers; compare the Active and Deleted sets, duplicates, missing rows and the printed totals. Align rows by page and card, not by serial.
+4. **Compare**: all 9 values on every aligned row; decide rules for spaces, blanks and relations before scoring; missing and extra rows count as errors.
+5. **Report**: per field, per document and pooled, plus complete rows with all 9 correct. Keep the error list and never overwrite the raw result. For a strict ">99 %" gate use exact counts, not a rounded percentage.
+
+What this project has measured so far (section 5): Booth 23 counts and checks, the 50-row hand check (0 silent errors on those 50 rows only) and the 100 agent-cleared cells (100/100 by the author's check). There is no complete reviewed reference for any roll yet; building one (section 15) is the next quality step.
+
+---
+
+## 12. Speed and Regression Testing
+
+- Measure extraction, agent and export separately (`timings_s` in `run_log.json`; `output/profile/run_booth23.py` prints them).
+- Run before/after on the same machine, same power state, back to back. Laptop power matters: on 2027-01-01/02 the same code took 216 s (mains, cool) and 461-471 s (throttled); an A/B of `main` vs the fix branch under the same conditions gave 461.7 s vs 471.4 s, i.e. no difference from the code.
+- Check `PowerLineStatus` / CPU clock and close heavy background programs before benchmarking.
+- After every speed change, re-check rows, Active/Deleted, missing/repeated serials and yellow-cell count: a faster run that clears fewer cells is a regression.
+- Gates: `python -m pytest -q` (all pass) and `RUN_BOOTH23=1` (786 = 750 + 36, < 300 s on mains power).
+
+---
+
+## 13. Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| 400 / 413 / 422 on upload | Not a PDF, over 50 MiB, password protected, or more than 300 pages. Split at page boundaries and convert the parts. |
+| Badge says "Engine problem" | Tesseract not found (`TESSERACT_CMD`, `tesseract --version`) or `rapidocr_onnxruntime` not installed (`pip install -r requirements.txt`). |
+| "Job ID not found" | Job deleted, or the `jobs_output/<id>` folder was removed. A restart alone no longer loses jobs. |
+| "Saved, but the workbook was not rewritten" / download 409 | The workbook is open in Excel. Close it, press **Retry**. The edit is already saved. |
+| STOPPED: unknown layout | Look at the samples; approve only if it is an Electoral Roll. |
+| Row count right but a serial missing | Look at the Checks table (missing/repeated serials) and the first and last card of the page. |
+| Wrong name accepted | Compare at native size; check `I`/`l`/`1`, initials and dots. Tighten the rule with a failing synthetic test first. |
+| Much slower than usual | Battery / thermal throttling, other heavy programs, worker count (`PDF2XL_WORKERS`). |
+| 500 with a message | Server bug: the message and the traceback in the server console give the cause. |
+
+Escalation evidence: a redacted reproduction, expected vs actual value, page and card, stage timings. Never attach a whole roll to a public issue.
+
+---
+
+## 14. Privacy and Operational Risks
+
+Current behaviour:
+- All OCR and Excel writing are local. Nothing is sent to any external service.
+- Uploaded PDFs (`uploads/<job>/`) and outputs (`jobs_output/<job>/`: workbook, crops, `run_log.json`, `human_edits.json`) stay on disk until **Delete job** / `DELETE /api/job/{id}`. There is no automatic retention or expiry.
+- The web page has no login. A job id is not a password: anyone who can reach the port can open a job. Keep the server bound to `127.0.0.1` (the default); do not expose it on a network without adding authentication.
+- One process holds the job index; jobs are rebuilt from the folders on restart. Running several server processes on the same folder is not supported.
+- `.gitignore` blocks PDFs, spreadsheets, images, databases, output folders and the per-job JSON files (`run_log.json`, `human_edits.json`, `job.json`). Always check `git status` and the staged diff before a commit (Rule 0).
+
+Before wider use: add authentication and per-job ownership, a retention/deletion policy for uploads and outputs, backups if edits must be kept, and remove personal values from any diagnostic log you share.
+
+---
+
+## 15. Build an Unseen Test Set
+
+- Collect rolls from different constituencies, print templates, scan qualities, stamps and supplements; record source and permission.
+- Label each with a reviewed 9-column workbook plus page/card positions (section 11). Keep them outside the repository (`data/` is ignored).
+- Split by whole document; keep duplicates and adjacent versions together. Documents used to tune rules (Booth 23, the 8 rolls in docs/REVERIFY_AGENT.md) are a regression set, not a test set.
+- Keep the dataset version, code commit, results and the full comparison report together. Never commit raw records.
+
+---
+
+## 16. Code Ownership and Handoff
+
+| Area | Files |
+|---|---|
+| Page and API | `static/index.html`, `static/app.js`, `static/style.css`, `server.py` |
+| Extraction | `src/engine/run.py` (stages), `worker.py`, `pages.py`, `src/layout_detector.py` + `src/voter_card_detector.py` (card grid), `card_reader.py` (fields, `derive_row`), `ocr.py`, `cover.py` |
+| Checks | `src/engine/reconcile.py` (counts, serials, verdict), `excel.py` (write + reopen check) |
+| Agent | `src/engine/agent.py` (docs/REVERIFY_AGENT.md) |
+| Human edits | `src/engine/human.py` |
+| CLI | `main.py` |
+| Config | `src/config.py`, environment variables in section 4 |
+
+Acceptance exercise for the next maintainer: run both test commands; convert an authorised roll with a deleted card and a non-father relation; prove the expected serial set and counts; fix a yellow cell, restart the server, download and find the edit; delete the job. Record the commit, machine and timings.
+
+Next priorities: a reviewed unseen reference set (section 15); name fidelity (names are the hardest field); text under DELETED stamps.
+
+---
+
+## 17. Relation to the SheetLift Fork (`kaushalrog/pdftoexcel`)
+
+A separate fork of this project (KT "SheetLift", revision `5ffda57`, live on Render) took a different design. It is **not** part of this code; this list records what it has, so ideas can be ported deliberately.
+
+| SheetLift feature | This project | Status |
+|---|---|---|
+| OCR in the browser (Tesseract WebAssembly, MuPDF worker) | OCR on the local server (Tesseract + RapidOCR) | Not ported; cross-engine agreement needs both engines |
+| General PDF to Excel (tables, text lines, one sheet per page) | Electoral Rolls only | Not ported |
+| 7-column Voters sheet, deleted voters excluded | 9 columns incl. Other Relation and Status, deleted voters included | Owner's rule: keep 9 columns |
+| `/api/languages`, `/api/sample` smoke test | `/api/health` | Ported as `/api/health` (no sample PDF generator) |
+| Upload limits (50 MiB, `%PDF` marker, 1-300 pages) | Same limits on `/api/convert` | Ported |
+| Response headers `X-Rows`, `X-Voters`, `X-Excluded`, `X-Review` | `X-Rows`, `X-Active`, `X-Deleted`, `X-Yellow-Cells`, `X-Human-Edits`, `X-Verdict` | Ported |
+| In-memory job index (lost on restart), `save-edited` with full records | Jobs and edits on disk, per-cell edits by page/card | This project's design kept |
+| Line-reader network (`letters.bin`, CTC training), spacing model | Rule-based readers and agent | Not ported (no LLM/learned model decides values here) |
+| Docker image and Render Blueprint | Local only | Not ported; hosting would first need authentication (section 14) |
+| Audit on 98 rolls (their figures: 70,463 active rows, 99.41 % field agreement between two engines, names the weakest field) | Not re-measured here | Their numbers, not ours; the method (section 11) is adopted |
