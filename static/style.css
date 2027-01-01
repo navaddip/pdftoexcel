@@ -47,3 +47,34 @@ button.save { background: var(--accent); color: #fff; border: 0; border-radius: 
 .msg.err { color: var(--bad); }
 .samples { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .samples img { width: 220px; border: 1px solid var(--line); border-radius: 4px; }
+
+/* v3.1.1 page additions: engines badge, recent jobs, reset/delete, yellow filter, guide */
+header.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.engines { font-size: 13px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); }
+.engines.ok { color: var(--ok); border-color: var(--ok); background: #eef8f1; }
+.engines.bad { color: var(--bad); border-color: var(--bad); background: #fdeeee; }
+.small { font-size: 13px; }
+.drop .small { display: block; margin-top: 6px; }
+button.ghost { background: #fff; color: var(--accent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+button.ghost:hover { border-color: var(--accent); }
+button.ghost.danger { color: var(--bad); }
+button.ghost.danger:hover { border-color: var(--bad); }
+#uploadCard .row { justify-content: flex-start; }
+#newBtn { margin-top: 14px; }
+.actions { display: flex; gap: 8px; align-items: center; }
+.actions button.primary { margin-top: 0; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+.chip { font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 999px; border: 1px solid #d9c400; background: #fffbd1; cursor: pointer; }
+.chip.on { background: #ffef5c; border-color: #a89400; }
+table.jobs { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.jobs th, table.jobs td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+table.jobs tr.current td { background: #f0f4fb; }
+table.jobs td.right { text-align: right; white-space: nowrap; }
+.tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef0f4; color: var(--muted); }
+.tag.ok { background: #eef8f1; color: var(--ok); }
+.tag.bad { background: #fdeeee; color: var(--bad); }
+td.err { color: var(--bad); }
+details.guide { margin-top: 18px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: #fafbfc; }
+details.guide summary { cursor: pointer; font-weight: 600; }
+details.guide li { margin: 4px 0; }
+#jobsCard h3 { margin: 0; }
