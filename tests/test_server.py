@@ -10,6 +10,18 @@ import server
 from server import app
 
 
+def _pdf(pages=1):
+    """A tiny synthetic PDF (no voter data) that passes the upload checks."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for _ in range(pages):
+        doc.new_page().insert_text((72, 72), "TEST PAGE")
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
 class TestServerEndpoints(unittest.TestCase):
 
     def setUp(self):
@@ -28,6 +40,28 @@ class TestServerEndpoints(unittest.TestCase):
     def test_invalid_upload_format(self):
         response = self.client.post("/api/convert", files={"file": ("test.txt", b"dummy content", "text/plain")})
         self.assertEqual(response.status_code, 400)
+
+    def test_upload_limits(self):
+        r = self.client.post("/api/convert", files={"file": ("x.pdf", b"not a pdf at all", "application/pdf")})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("%PDF", r.json()["detail"])
+        r = self.client.post("/api/convert", files={"file": ("x.pdf", b"%PDF-1.4 broken", "application/pdf")})
+        self.assertEqual(r.status_code, 422)
+        with mock.patch.object(server, "MAX_PDF_BYTES", 100):
+            r = self.client.post("/api/convert", files={"file": ("x.pdf", _pdf(), "application/pdf")})
+            self.assertEqual(r.status_code, 413)
+        with mock.patch.object(server, "MAX_PAGES", 2):
+            r = self.client.post("/api/convert", files={"file": ("x.pdf", _pdf(3), "application/pdf")})
+            self.assertEqual(r.status_code, 422)
+            self.assertIn("3 pages", r.json()["detail"])
+
+    def test_health_reports_both_engines(self):
+        r = self.client.get("/api/health")
+        body = r.json()
+        self.assertIn("tesseract", body)
+        self.assertIn("rapidocr", body)
+        self.assertEqual(body["version"], app.version)
+        self.assertEqual(r.status_code, 200 if body["ok"] else 503)
 
     def test_removed_endpoints_are_gone(self):
         self.assertEqual(self.client.post("/api/convert-batch").status_code, 404)
@@ -58,7 +92,7 @@ class TestServerEndpoints(unittest.TestCase):
         with mock.patch.object(server, "run_single_pdf", side_effect=fake_run), \
                 mock.patch.object(server.threading, "Thread") as thread_cls:
             thread_cls.side_effect = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
-            r = self.client.post("/api/convert", files={"file": ("Booth 9 TEST.pdf", b"%PDF-1.4", "application/pdf")})
+            r = self.client.post("/api/convert", files={"file": ("Booth 9 TEST.pdf", _pdf(), "application/pdf")})
             self.assertEqual(r.status_code, 200)
             job_id = r.json()["job_id"]
         st = self.client.get(f"/api/status/{job_id}").json()
@@ -101,7 +135,7 @@ class TestServerEndpoints(unittest.TestCase):
         with mock.patch.object(server, "run_single_pdf", side_effect=fake_run), \
                 mock.patch.object(server.threading, "Thread") as thread_cls:
             thread_cls.side_effect = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
-            job_id = self.client.post("/api/convert", files={"file": ("x.pdf", b"%PDF-1.4", "application/pdf")}).json()["job_id"]
+            job_id = self.client.post("/api/convert", files={"file": ("x.pdf", _pdf(), "application/pdf")}).json()["job_id"]
             self.assertEqual(self.client.get(f"/api/status/{job_id}").json()["status"], "needs_approval")
             self.assertEqual(self.client.get(f"/api/download/{job_id}").status_code, 400)
             self.assertEqual(self.client.post(f"/api/approve/{job_id}").status_code, 200)
