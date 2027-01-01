@@ -184,8 +184,9 @@
   };
 
   // one input per column; the select says whether the value is typed, not printed on the card, or unreadable
-  const field = (col, value, reason) =>
-    `<label class="field${reason ? " yellow" : ""}"><b>${esc(col)}</b>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}` +
+  const field = (col, value, reason, redReason) =>
+    `<label class="field${reason ? " yellow" : (redReason ? " red" : "")}"><b>${esc(col)}</b>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}` +
+    `${redReason ? ` <span class="muted">deleted voter, not needed: ${esc(redReason)}</span>` : ""}` +
     `<span class="pair"><input class="y" data-col="${esc(col)}" data-orig="${esc(value)}" value="${esc(value)}" placeholder="type what the card shows">` +
     `<select data-col="${esc(col)}"><option value="value">as typed</option>${reason ? '<option value="confirm">shown value is correct</option>' : ""}` +
     `<option value="blank">card prints nothing</option>` +
@@ -235,7 +236,7 @@
     const rows = r.body.rows;
     $("rowResults").innerHTML = rows.length ? rows.map((row) => editorBox(row.page, row.card,
       `Excel row ${row.row} · page ${row.page} card ${row.card}${row.human_edited.length ? ` · human-edited: ${esc(row.human_edited.join(", "))}` : ""}`,
-      COLUMNS.map((c) => field(c, row.values[c], row.yellow[c])).join(""))).join("") : '<p class="muted">No row matches.</p>';
+      COLUMNS.map((c) => field(c, row.values[c], row.yellow[c], (row.red || {})[c])).join(""))).join("") : '<p class="muted">No row matches.</p>';
     wire($("rowResults"));
   };
   $("rowFind").onclick = findRows;
@@ -271,7 +272,7 @@
     const stats = [
       ["Rows", res.rows], ["Active", res.active], ["Deleted", res.deleted],
       ["Active M / F / TG", `${res.active_male} / ${res.active_female} / ${res.active_third}`],
-      ["Blank Father Name on Father cards", res.blank_father_on_father_cards], ["Yellow cells", res.yellow_cells],
+      ["Blank Father Name on Father cards", res.blank_father_on_father_cards], ["Yellow cells", res.yellow_cells], ["Red cells on deleted voters (not needed)", res.deleted_red_cells ?? 0],
       ["Cleared by the agent", (res.agent || {}).cleared ?? "-"], ["Human-edited cells", res.human_edits ?? 0],
     ];
     $("stats").innerHTML = stats.map(([k, val]) => `<div><span>${esc(k)}</span><b>${esc(val)}</b></div>`).join("");
