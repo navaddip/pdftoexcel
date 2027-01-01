@@ -1,4 +1,6 @@
-# Project Knowledge Transfer (KT): Electoral Roll PDF to Excel (`v3.2.0`)
+# Project Knowledge Transfer (KT): Electoral Roll PDF to Excel (`v3.3.0`)
+
+> v3.3.0: deleted voters are a **red zone** (not yellow, no fix needed; Serial No and Status still checked); many PDFs at once (first-in first-out queue, one run at a time, resumes after a restart, ZIP download of finished workbooks); **no size or page limit** by default (streamed uploads); a **trained field reader** (CRNN trained by backpropagation) that can only veto a value both engines agreed on (section 18).
 
 > v3.2.0 merges the operator, quality, troubleshooting, privacy and handoff guidance from the SheetLift fork's KT (sections 8-17; what that fork has and this one does not is listed in section 17) and adds upload limits, `/api/health`, count headers on the download, job deletion and a reworked page (engine badge, timer, recent jobs, yellow-cell filter, check guide).
 
@@ -173,7 +175,7 @@ The earlier modules remain in the repository (passing unit/integration tests) as
 ### Convert and inspect a file
 
 1. Check the badge at the top right: it must say Tesseract and RapidOCR are ready (both engines are needed; a value is accepted only when they agree).
-2. Drop one PDF (up to 50 MiB and 300 pages, not password protected). The timer shows the elapsed time; expect several minutes for a 30-page roll (measure on your machine, see section 12).
+2. Drop one PDF or many at once (no size or page limit; not password protected). Several PDFs join a queue and are converted one after another in upload order; follow them in the **Jobs** table and tick finished ones for **Download selected (ZIP)**. The timer shows the elapsed time; expect several minutes for a 30-page roll (measure on your machine, see section 12).
 3. Read the verdict and the **Checks** table first: rows, Active, Deleted and M/F/TG must match the first page and the summary page.
 4. Use the chips above **Yellow cells** to work column by column. Compare with the card image, type the value, **Save**. "Card prints nothing" and "unreadable" are valid answers.
 5. Before sending, follow **How to check a result** on the page: first and last row of each page, serial gaps, Father Name blanks, a few names per page.
@@ -233,7 +235,8 @@ Everything runs on the local machine; no page image, text or workbook leaves it.
 |---|---|
 | `GET /` | The page. |
 | `GET /api/health` | Versions, Tesseract version, RapidOCR installed, workers, upload limits. 503 if an engine is missing. No personal data. |
-| `POST /api/convert` | Multipart `file`. 400 not a PDF, 413 too large, 422 password protected / cannot be opened / page count outside 1..300. Returns `job_id`. |
+| `POST /api/convert` | Multipart `file` (streamed to disk; call once per PDF, any number of times). 400 not a PDF, 422 password protected / cannot be opened / no pages, 413 only if a limit is set. Returns `job_id` and its `position` in the queue. |
+| `GET /api/download-zip?ids=a,b,c` | The finished workbooks of the listed jobs in one ZIP (`X-Workbooks` = count); unfinished jobs are left out; 404 if none is finished. |
 | `GET /api/status/{job_id}` | Progress, then the result (verdict, checks, counts, yellow cells). |
 | `GET /api/jobs` | The 25 most recent jobs (also those from before a restart). |
 | `GET /api/download/{job_id}` | The workbook. Headers `X-Verdict`, `X-Rows`, `X-Active`, `X-Deleted`, `X-Yellow-Cells`, `X-Human-Edits`; `Cache-Control: no-store`. 409 if Excel has the file locked after an unsaved rewrite. |
@@ -244,7 +247,7 @@ Everything runs on the local machine; no page image, text or workbook leaves it.
 | `GET /api/sample/{job_id}/{n}`, `POST /api/approve/{job_id}` | Unknown-layout approval. |
 | `DELETE /api/job/{job_id}` | Remove the job folder and the uploaded PDF. 409 while running. Cannot be undone. |
 
-Limits: `PDF2XL_MAX_MB` (default 50), `PDF2XL_MAX_PAGES` (default 300). None of the count headers measure transcription accuracy.
+Limits: none by default. `PDF2XL_MAX_MB` / `PDF2XL_MAX_PAGES` set one if needed (0 = no limit). Jobs run one at a time in upload order (`_queue_order` in server.py); jobs waiting or running when the server stops are queued again at the next start. `GET /api/jobs` shows each job's queue position and progress. None of the count headers measure transcription accuracy.
 
 Smoke test (PowerShell, no personal data needed for the first call):
 
@@ -285,7 +288,8 @@ What this project has measured so far (section 5): Booth 23 counts and checks, t
 
 | Symptom | What to check |
 |---|---|
-| 400 / 413 / 422 on upload | Not a PDF, over 50 MiB, password protected, or more than 300 pages. Split at page boundaries and convert the parts. |
+| 400 / 422 on upload | Not a PDF, password protected or unreadable. (413 only if `PDF2XL_MAX_MB` was set.) |
+| Many PDFs, some still "queued" | Normal: one roll at a time, in upload order. The Jobs table refreshes itself; the queue survives a restart. |
 | Badge says "Engine problem" | Tesseract not found (`TESSERACT_CMD`, `tesseract --version`) or `rapidocr_onnxruntime` not installed (`pip install -r requirements.txt`). |
 | "Job ID not found" | Job deleted, or the `jobs_output/<id>` folder was removed. A restart alone no longer loses jobs. |
 | "Saved, but the workbook was not rewritten" / download 409 | The workbook is open in Excel. Close it, press **Retry**. The edit is already saved. |
@@ -349,9 +353,25 @@ A separate fork of this project (KT "SheetLift", revision `5ffda57`, live on Ren
 | General PDF to Excel (tables, text lines, one sheet per page) | Electoral Rolls only | Not ported |
 | 7-column Voters sheet, deleted voters excluded | 9 columns incl. Other Relation and Status, deleted voters included | Owner's rule: keep 9 columns |
 | `/api/languages`, `/api/sample` smoke test | `/api/health` | Ported as `/api/health` (no sample PDF generator) |
-| Upload limits (50 MiB, `%PDF` marker, 1-300 pages) | Same limits on `/api/convert` | Ported |
+| Upload limits (50 MiB, `%PDF` marker, 1-300 pages) | `%PDF` marker and password check; no size/page limit by default (owner's choice, v3.3.0) | Ported, then limits removed |
+| `/api/convert-batch`, batch ZIP | Queue of single uploads + `/api/download-zip` | Ported in this design |
 | Response headers `X-Rows`, `X-Voters`, `X-Excluded`, `X-Review` | `X-Rows`, `X-Active`, `X-Deleted`, `X-Yellow-Cells`, `X-Human-Edits`, `X-Verdict` | Ported |
 | In-memory job index (lost on restart), `save-edited` with full records | Jobs and edits on disk, per-cell edits by page/card | This project's design kept |
 | Line-reader network (`letters.bin`, CTC training), spacing model | Rule-based readers and agent | Not ported (no LLM/learned model decides values here) |
 | Docker image and Render Blueprint | Local only | Not ported; hosting would first need authentication (section 14) |
 | Audit on 98 rolls (their figures: 70,463 active rows, 99.41 % field agreement between two engines, names the weakest field) | Not re-measured here | Their numbers, not ours; the method (section 11) is adopted |
+
+---
+
+## 18. Red Zone for Deleted Voters and the Trained Field Reader (`v3.3.0`)
+
+### Red zone (owner's rule, 2027-01-02)
+- A mistake on a deleted voter is of no use, so on a **Deleted** row only **Serial No** and **Status** can be yellow (they decide the row counts). Every other doubtful cell of a deleted row goes to `card["deleted_unread"]` (`derive_row`): red in the workbook (`F4A6A6`), the rest of the row light red (`FDE2E2`), listed in the Check sheet under "Deleted rows: cells not confirmed", counted as `deleted_red_cells`, **not** needed for VERIFIED and not re-read by the agent.
+- Booth 23 (same throttled laptop, back to back): yellow cells 237 -> **92**, 158 cells red; 786 = 750 Active + 36 Deleted and every count check PASS. The 92 yellow cells are all on Active voters (House No 31, Name 29, Father Name 15, Other Relation 12, Age 4, Voter ID 1).
+
+### Trained field reader (`src/engine/fieldnet.py`, owner's choice "third vote, keep rule")
+- A CRNN (5 conv blocks with BatchNorm, BiLSTM, CTC loss) trained by **backpropagation** with AdamW in PyTorch (`tools/train_fieldnet.py`), exported to ONNX and run in the page workers with onnxruntime (no PyTorch at run time). Fields: Serial No, Age, Gender, House No (single-line crops).
+- Training data: `tools/collect_fieldnet.py` runs the normal extraction with `PDF2XL_SAVE_FIELD_CROPS` and saves every field crop exactly as the engines saw it; labels are the values the engine accepted plus human edits. Whole rolls are held out for validation.
+- **It never sets a value.** A value is still accepted only when Tesseract and RapidOCR agree. The model can only send such a value back to yellow ("Trained model reads ... ; both OCR engines read ...") when it disagrees with a confidence at or above the field's threshold. Thresholds are chosen on the held-out rolls: at most 0.2 % false vetoes, and no veto at all for a field the model reads less than 97 % exactly. The agent's values get the same check. A human edit is never touched.
+- Without `models/fieldnet.onnx` + `models/fieldnet.json` nothing changes. The weights are learnt from voter crops, so they stay local (`models/` is git-ignored); retrain with the two tools on any machine.
+- Train: `python tools/collect_fieldnet.py data/fieldnet PDF\roll1.pdf PDF\roll2.pdf ...` then `python tools/train_fieldnet.py data/fieldnet --val <roll number> <roll number>`. The training report (`models/fieldnet.json`) records the rolls, crop counts, accuracy and thresholds; held-out disagreements are listed for a person to look at.
