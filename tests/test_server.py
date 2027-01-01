@@ -25,7 +25,20 @@ def _pdf(pages=1):
 class TestServerEndpoints(unittest.TestCase):
 
     def setUp(self):
+        # never write test jobs into the real jobs_output/ and uploads/ folders
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self._patches = [mock.patch.object(server, "JOBS_DIR", root / "jobs"), mock.patch.object(server, "UPLOADS_DIR", root / "uploads")]
+        for p in self._patches:
+            p.start()
         self.client = TestClient(app)
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        self._tmp.cleanup()
 
     def test_serve_index_html_has_single_convert_and_download(self):
         response = self.client.get("/")
