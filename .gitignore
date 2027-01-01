@@ -75,3 +75,7 @@ run_log.json
 human_edits.json
 job.json
 *.json.tmp
+
+# trained field reader: weights learnt from voter crops stay local (never commit)
+models/
+field_crops/
