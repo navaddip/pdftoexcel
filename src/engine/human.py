@@ -249,7 +249,8 @@ def rewrite_workbook(out_dir: Any, log: Optional[Dict[str, Any]] = None) -> Dict
             return {"ok": True, "workbook_written": False, "message": str(exc), "verdict": log["verdict"],
                     "yellow_cells": log["yellow_cells"], "reopen_ok": False, "checks": rec["checks"], "log": log}
         log.update({"verdict": rec["verdict"], "checks": rec["checks"], "unresolved": written["unresolved"],
-                    "yellow_cells": len(written["unresolved"]), "reopen_check": reopen, "workbook_stale": False})
+                    "yellow_cells": len(written["unresolved"]), "deleted_red_cells": len(written.get("red", [])),
+                    "reopen_check": reopen, "workbook_stale": False})
         _write_log(out, log)
         msg = f"Saved. Workbook rewritten and reopened: {'matches' if reopen['ok'] else 'DIFFERS - see Check sheet'}."
         return {"ok": True, "workbook_written": True, "message": msg, "verdict": rec["verdict"],
