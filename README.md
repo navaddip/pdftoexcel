@@ -59,7 +59,7 @@ all readings. In the web UI each yellow cell has an input beside the card crop, 
 Edits survive a server restart and later re-runs; if the workbook is open in Excel the edit is kept and the page offers
 **Retry**. See [docs/REVERIFY_AGENT.md](docs/REVERIFY_AGENT.md) and `PROJECT_KT.md` section 3 (v3.1.1).
 
-v3.2.0 page: engine status badge (`/api/health`), upload limits (50 MiB, 300 pages), elapsed timer, recent jobs with
+v3.2.0 page: engine status badge (`/api/health`), elapsed timer, jobs with
 Open / Delete, yellow-cell filter by column and a "how to check a result" guide. Operator guide, API reference,
 quality procedure, troubleshooting, privacy and handoff: `PROJECT_KT.md` sections 8-17.
 
@@ -118,3 +118,7 @@ All processing is local. `.gitignore` excludes PDFs, workbooks, crops, `data/`, 
 The previous two-pass pipeline, 7-column exporter and separate reverse-verify agent (`src/pipeline.py`,
 `src/reverifier.py`, `src/excel_exporter.py`, `src/cross_verifier_agent/`) and the milestone documents in
 `docs/MILESTONE_*.md` describe the old design. They are kept for reference and are not used by the UI or CLI.
+
+v3.3.0: drop **any number of PDFs** at once (converted one after another, queue survives a restart, ZIP download of
+the finished workbooks), **no size limit**, deleted voters shown in a **red zone** (no fix needed), and an optional
+trained field reader that can only veto a value both OCR engines agreed on. See `PROJECT_KT.md` section 18.

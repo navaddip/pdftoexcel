@@ -10,6 +10,7 @@ person (POST /api/edit/{job_id}); the edit is saved to `human_edits.json` first 
 
 import json
 import os
+from collections import deque
 import re
 import shutil
 import threading
@@ -21,7 +22,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from src.engine.human import JobNotFound, apply_edits, atomic_write_text, load_log, rewrite_workbook
@@ -32,7 +33,7 @@ from src.security import configure_secure_logging
 
 configure_secure_logging()
 
-app = FastAPI(title="Electoral Roll PDF to Excel", version="3.2.0")
+app = FastAPI(title="Electoral Roll PDF to Excel", version="3.3.0")
 app.include_router(review_v2_router)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
@@ -44,13 +45,28 @@ for _d in (STATIC_DIR, UPLOADS_DIR, JOBS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-MAX_PDF_BYTES = int(float(os.getenv("PDF2XL_MAX_MB", "50")) * 1024 * 1024)   # upload limit (default 50 MiB)
-MAX_PAGES = int(os.getenv("PDF2XL_MAX_PAGES", "300"))
+# No size or page limit by default (owner's choice). Set PDF2XL_MAX_MB / PDF2XL_MAX_PAGES to impose one.
+MAX_PDF_BYTES = int(float(os.getenv("PDF2XL_MAX_MB", "0")) * 1024 * 1024)
+MAX_PAGES = int(os.getenv("PDF2XL_MAX_PAGES", "0"))
 NO_CACHE = {"Cache-Control": "no-store, max-age=0"}
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOB_KEYS = ("job_id", "filename", "status", "error", "pdf_path", "output_dir", "output_file", "samples", "created")
 jobs_db: Dict[str, Dict[str, Any]] = {}
 _run_lock = threading.Lock()  # one run at a time: each run already uses every worker process
+# first in, first out: many PDFs can be uploaded at once; they are converted one after another in upload order
+_queue_order: "deque[str]" = deque()
+_queue_cv = threading.Condition()
+
+
+def _enqueue(job_id: str, approve_layout: bool = False) -> None:
+    with _queue_cv:
+        _queue_order.append(job_id)
+    threading.Thread(target=_run_job, args=(job_id, approve_layout), daemon=True).start()
+
+
+def _queue_position(job_id: str) -> Optional[int]:
+    with _queue_cv:
+        return (list(_queue_order).index(job_id) + 1) if job_id in _queue_order else None
 
 
 RESULT_KEYS = ("verdict", "rows", "active", "deleted", "active_male", "active_female", "active_third",
@@ -148,12 +164,21 @@ def _refresh(job: Dict[str, Any], log: Dict[str, Any]) -> None:
 
 
 def _run_job(job_id: str, approve_layout: bool = False):
-    job = jobs_db[job_id]
+    job = jobs_db.get(job_id)
+    if job is None:                           # deleted before its turn: give up the place in the queue
+        with _queue_cv:
+            if job_id in _queue_order:
+                _queue_order.remove(job_id)
+            _queue_cv.notify_all()
+        return
 
     def progress(stage: str, pct: float, msg: str):
         job["progress"] = {"stage": stage, "percentage": round(float(pct), 1), "message": msg}
 
     try:
+        with _queue_cv:                       # wait for the jobs uploaded before this one
+            while job_id in _queue_order and _queue_order[0] != job_id:
+                _queue_cv.wait()
         with _run_lock:
             job["status"] = "processing"
             job["started"] = time.time()
@@ -184,6 +209,31 @@ def _run_job(job_id: str, approve_layout: bool = False):
             _save_job(job)
         except OSError:
             pass
+    finally:
+        with _queue_cv:
+            if job_id in _queue_order:
+                _queue_order.remove(job_id)
+            _queue_cv.notify_all()
+
+
+@app.on_event("startup")
+def _resume_queue():
+    """Jobs that were waiting or running when the server stopped are queued again, in their upload order."""
+    waiting = []
+    for p in JOBS_DIR.glob("*/job.json"):
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if m.get("status") in ("queued", "processing") and Path(m.get("pdf_path") or "").exists() and JOB_ID.match(p.parent.name):
+            waiting.append(m)
+    for m in sorted(waiting, key=lambda m: m.get("created") or 0):
+        jid = m["job_id"]
+        jobs_db[jid] = {**{k: m.get(k) for k in JOB_KEYS}, "status": "queued", "result": None, "error": None,
+                        "output_dir": str(JOBS_DIR / jid),
+                        "progress": {"stage": "QUEUED", "percentage": 0.0, "message": "Queued again after a server restart"}}
+        _save_job(jobs_db[jid])
+        _enqueue(jid)
 
 
 @app.post("/api/convert")
@@ -191,33 +241,46 @@ async def start_conversion(file: UploadFile = File(...)):
     """Upload one Electoral Roll PDF; extraction, re-checks and verification run automatically."""
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    content = await file.read(MAX_PDF_BYTES + 1)
-    _check_pdf(content)
     job_id = uuid.uuid4().hex[:8]
     up = UPLOADS_DIR / job_id
     up.mkdir(parents=True, exist_ok=True)
     pdf_path = up / Path(file.filename).name
-    pdf_path.write_bytes(content)
+    size = 0
+    try:
+        with open(pdf_path, "wb") as f:               # streamed to disk: no size limit, no whole file in memory
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if MAX_PDF_BYTES and size > MAX_PDF_BYTES:
+                    raise HTTPException(status_code=413, detail=f"The PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MiB (PDF2XL_MAX_MB).")
+                f.write(chunk)
+        _check_pdf(pdf_path)
+    except HTTPException:
+        shutil.rmtree(up, ignore_errors=True)
+        raise
     jobs_db[job_id] = {
         "job_id": job_id, "filename": Path(file.filename).name, "status": "queued",
         "progress": {"stage": "QUEUED", "percentage": 0.0, "message": "Queued"}, "created": time.time(),
         "result": None, "error": None, "pdf_path": str(pdf_path), "output_dir": str(JOBS_DIR / job_id),
     }
     _save_job(jobs_db[job_id])
-    threading.Thread(target=_run_job, args=(job_id,), daemon=True).start()
-    return JSONResponse({"job_id": job_id, "filename": jobs_db[job_id]["filename"], "status": "queued"})
+    _enqueue(job_id)
+    return JSONResponse({"job_id": job_id, "filename": jobs_db[job_id]["filename"], "status": "queued",
+                         "position": _queue_position(job_id)})
 
 
-def _check_pdf(content: bytes) -> int:
-    """Reject what the engine cannot read before a job is created. Returns the page count."""
-    if len(content) > MAX_PDF_BYTES:
-        raise HTTPException(status_code=413, detail=f"The PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MiB. Split it and convert the parts.")
-    if b"%PDF" not in content[:1024]:
+def _check_pdf(path: Path) -> int:
+    """Reject what the engine cannot read before a job is queued. Returns the page count."""
+    with open(path, "rb") as f:
+        head = f.read(1024)
+    if b"%PDF" not in head:
         raise HTTPException(status_code=400, detail="This file is not a PDF (no %PDF marker at the start).")
     import pymupdf
 
     try:
-        with pymupdf.open(stream=content, filetype="pdf") as doc:
+        with pymupdf.open(str(path)) as doc:
             if doc.needs_pass:
                 raise HTTPException(status_code=422, detail="The PDF is password protected. Unlock it first.")
             pages = len(doc)
@@ -225,8 +288,8 @@ def _check_pdf(content: bytes) -> int:
         raise
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"The PDF cannot be opened: {exc}")
-    if not 1 <= pages <= MAX_PAGES:
-        raise HTTPException(status_code=422, detail=f"The PDF has {pages} pages; 1 to {MAX_PAGES} are supported.")
+    if pages < 1 or (MAX_PAGES and pages > MAX_PAGES):
+        raise HTTPException(status_code=422, detail=f"The PDF has {pages} pages; 1 to {MAX_PAGES or 'any number of'} are supported.")
     return pages
 
 
@@ -234,7 +297,7 @@ def _check_pdf(content: bytes) -> int:
 def health():
     """Smoke test without personal data: versions and whether both OCR engines are installed."""
     info: Dict[str, Any] = {"ok": True, "version": app.version, "max_upload_mb": MAX_PDF_BYTES // (1024 * 1024),
-                            "max_pages": MAX_PAGES}
+                            "max_pages": MAX_PAGES, "queue": len(_queue_order)}
     try:
         import pytesseract
 
@@ -277,20 +340,55 @@ def get_job_status(job_id: str):
 
 
 @app.get("/api/jobs")
-def list_jobs():
+def list_jobs(limit: int = 100):
     for p in JOBS_DIR.glob("*/job.json"):          # jobs from before a restart
         if p.parent.name not in jobs_db and JOB_ID.match(p.parent.name):
             try:
                 _get_job(p.parent.name)
             except Exception:
                 continue
-    items = sorted(jobs_db.values(), key=lambda j: -(j.get("created") or 0))
+    items = sorted(jobs_db.values(), key=lambda j: -(j.get("created") or 0))[:max(1, min(limit, 500))]
     return JSONResponse({"jobs": [{"job_id": j["job_id"], "filename": j["filename"], "status": j["status"],
-                                   "created": j.get("created"),
+                                   "created": j.get("created"), "position": _queue_position(j["job_id"]),
+                                   "progress": (j.get("progress") or {}).get("percentage"),
                                    "verdict": (j.get("result") or {}).get("verdict"),
                                    "rows": (j.get("result") or {}).get("rows"),
                                    "yellow_cells": (j.get("result") or {}).get("yellow_cells"),
-                                   "human_edits": (j.get("result") or {}).get("human_edits")} for j in items[:25]]})
+                                   "human_edits": (j.get("result") or {}).get("human_edits")} for j in items]})
+
+
+@app.get("/api/download-zip")
+def download_zip(ids: str = ""):
+    """Several finished workbooks in one ZIP: ids=<job_id>,<job_id>,... (jobs not finished are left out)."""
+    import io
+    import zipfile
+
+    buf, names, n = io.BytesIO(), set(), 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for jid in [x.strip() for x in ids.split(",") if x.strip()]:
+            try:
+                job = _completed_job(jid)
+            except HTTPException:
+                continue
+            try:
+                log = load_log(job["output_dir"])
+                if log.get("workbook_stale"):
+                    rewrite_workbook(job["output_dir"], log)
+            except JobNotFound:
+                pass
+            path = Path(job["output_file"] or "")
+            if not path.exists():
+                continue
+            name = path.name
+            while name in names:
+                name = f"{Path(name).stem}_{jid}.xlsx"
+            names.add(name)
+            z.write(path, name)
+            n += 1
+    if not n:
+        raise HTTPException(status_code=404, detail="None of the selected jobs has a finished workbook yet.")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={**NO_CACHE, "Content-Disposition": 'attachment; filename="voters_workbooks.zip"', "X-Workbooks": str(n)})
 
 
 @app.get("/api/download/{job_id}")
@@ -406,7 +504,7 @@ def approve_layout(job_id: str):
     job["status"] = "queued"
     job["progress"] = {"stage": "QUEUED", "percentage": 0.0, "message": "Approved; extracting"}
     _save_job(job)
-    threading.Thread(target=_run_job, args=(job_id, True), daemon=True).start()
+    _enqueue(job_id, True)
     return JSONResponse({"job_id": job_id, "status": "queued"})
 
 

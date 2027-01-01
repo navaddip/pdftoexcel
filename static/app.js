@@ -4,9 +4,9 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const COLUMNS = ["Serial No", "Voter ID", "Name", "Father Name", "House No", "Age", "Gender", "Other Relation", "Status"];
-  let file = null;
+  let files = [];
   let jobId = null;
-  let maxMb = 50;
+  let maxMb = 0;
   let lastResult = null;
 
   // fetch that never throws: {ok, status, body}; body.detail carries the error text for the person
@@ -20,37 +20,70 @@
   };
   const errText = (res) => (res.body.errors || []).map((e) => `${e.column}: ${e.error}`).join(" · ") || res.body.detail || `HTTP ${res.status}`;
 
-  const pick = (f) => {
-    if (!f) return;
-    if (!f.name.toLowerCase().endsWith(".pdf")) { $("dropText").textContent = "Please choose a PDF file"; return; }
-    if (f.size > maxMb * 1024 * 1024) { $("dropText").textContent = `${f.name} is ${(f.size / 1048576).toFixed(1)} MiB; the limit is ${maxMb} MiB. Split the PDF.`; return; }
-    file = f;
-    $("dropText").textContent = `${f.name} (${(f.size / 1048576).toFixed(1)} MiB)`;
+  const mib = (n) => `${(n / 1048576).toFixed(1)} MiB`;
+  const pick = (list) => {
+    const all = [...(list || [])];
+    const pdfs = all.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    const tooBig = maxMb ? pdfs.filter((f) => f.size > maxMb * 1048576) : [];
+    files = pdfs.filter((f) => !tooBig.includes(f));
+    const skipped = all.length - files.length;
+    if (!files.length) { $("dropText").textContent = "Please choose PDF files"; $("convertBtn").disabled = true; return; }
+    const total = files.reduce((s, f) => s + f.size, 0);
+    $("dropText").textContent = files.length === 1 ? `${files[0].name} (${mib(total)})`
+      : `${files.length} PDFs selected (${mib(total)}) - they are converted one after another`;
+    if (skipped) $("dropText").textContent += ` · ${skipped} skipped (not PDF${tooBig.length ? " or over the limit" : ""})`;
+    $("convertBtn").textContent = files.length === 1 ? "Convert to Excel" : `Convert ${files.length} PDFs to Excel`;
     $("convertBtn").disabled = false;
   };
-  $("fileInput").addEventListener("change", (e) => pick(e.target.files[0]));
+  $("fileInput").addEventListener("change", (e) => pick(e.target.files));
   const drop = $("drop");
   ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", (e) => pick(e.dataTransfer.files[0]));
+  drop.addEventListener("drop", (e) => pick(e.dataTransfer.files));
 
   const setJob = (id) => { jobId = id; history.replaceState(null, "", `#job=${encodeURIComponent(id)}`); };
 
   $("convertBtn").addEventListener("click", async () => {
-    if (!file) return;
+    if (!files.length) return;
     $("convertBtn").disabled = true;
     ["resultCard", "errorCard", "approvalCard", "newBtn"].forEach((id) => $(id).classList.add("hidden"));
     $("saveStatus").classList.add("hidden");
-    startTimer();
+    if (files.length === 1) {
+      startTimer();
+      $("progressCard").classList.remove("hidden");
+      $("progFile").textContent = files[0].name;
+      const fd = new FormData();
+      fd.append("file", files[0]);
+      const res = await api("/api/convert", { method: "POST", body: fd });
+      if (!res.ok) { stopTimer(); showError(errText(res)); return; }
+      setJob(res.body.job_id);
+      loadJobs();
+      poll();
+      return;
+    }
+    // many PDFs: upload each, they join the queue and run one after another; follow them in "Jobs"
     $("progressCard").classList.remove("hidden");
-    $("progFile").textContent = file.name;
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await api("/api/convert", { method: "POST", body: fd });
-    if (!res.ok) { stopTimer(); showError(errText(res)); return; }
-    setJob(res.body.job_id);
+    const failed = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      $("progFile").textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}`;
+      $("progBar").style.width = `${Math.round(100 * i / files.length)}%`;
+      $("progPct").textContent = `${Math.round(100 * i / files.length)}%`;
+      $("progMsg").textContent = "Each PDF is queued as soon as it is uploaded.";
+      const fd = new FormData();
+      fd.append("file", f);
+      const res = await api("/api/convert", { method: "POST", body: fd });
+      if (!res.ok) failed.push(`${f.name}: ${errText(res)}`);
+      if (i === 0) loadJobs();
+    }
+    $("progBar").style.width = "100%";
+    $("progPct").textContent = "100%";
+    $("progFile").textContent = `${files.length - failed.length} of ${files.length} PDFs queued`;
+    $("progMsg").textContent = failed.length ? `Not queued: ${failed.join(" · ")}` : "Follow them below in Jobs; open any finished one to check and fix it.";
+    $("convertBtn").disabled = false;
+    $("newBtn").classList.remove("hidden");
     loadJobs();
-    poll();
+    $("jobsCard").scrollIntoView({ behavior: "smooth" });
   });
 
   const showError = (msg) => {
@@ -72,7 +105,7 @@
     $("progBar").style.width = `${pct}%`;
     $("progPct").textContent = `${pct}%`;
     $("progMsg").textContent = p.message || "";
-    if (job.status === "completed") { stopTimer(); render(job.result); $("convertBtn").disabled = !file; $("newBtn").classList.remove("hidden"); loadJobs(); return; }
+    if (job.status === "completed") { stopTimer(); render(job.result); $("convertBtn").disabled = !files.length; $("newBtn").classList.remove("hidden"); loadJobs(); return; }
     if (job.status === "needs_approval") { renderApproval(job.result); return; }
     if (job.status === "failed") { showError(job.error || "unknown error"); loadJobs(); return; }
     if (!timer) startTimer();
@@ -107,37 +140,70 @@
   const loadHealth = async () => {
     const r = await api("/api/health");
     const h = r.body || {};
-    if (h.max_upload_mb) { maxMb = h.max_upload_mb; $("limits").textContent = `Up to ${h.max_upload_mb} MiB and ${h.max_pages} pages`; }
+    if (r.ok || h.version) {
+      maxMb = h.max_upload_mb || 0;
+      $("limits").textContent = `${maxMb ? `Up to ${maxMb} MiB each` : "No size limit"} · choose or drop as many PDFs as you like`;
+    }
     const e = $("engines");
     e.className = `engines ${h.ok ? "ok" : "bad"}`;
     e.textContent = h.ok ? `Tesseract ${h.tesseract} · RapidOCR ready · ${h.workers} workers`
       : `Engine problem: ${[h.tesseract, h.rapidocr, h.detail].filter((x) => x && !/^\d/.test(x) && x !== "installed").join("; ") || "server not reachable"}`;
   };
 
+  let jobsTimer = null;
+  const statusText = (j) => j.status === "queued" ? `queued${j.position ? ` #${j.position}` : ""}`
+    : j.status === "processing" ? `converting ${Math.round(j.progress || 0)}%` : (j.verdict || j.status);
   const loadJobs = async () => {
     const r = await api("/api/jobs");
-    if (!r.ok) { $("jobsBody").innerHTML = `<tr><td colspan="6" class="err">${esc(errText(r))}</td></tr>`; return; }
+    if (!r.ok) { $("jobsBody").innerHTML = `<tr><td colspan="7" class="err">${esc(errText(r))}</td></tr>`; return; }
     const jobs = r.body.jobs || [];
+    const checked = new Set([...document.querySelectorAll("#jobsBody input[data-pick]:checked")].map((b) => b.dataset.pick));
     $("jobsBody").innerHTML = jobs.length ? jobs.map((j) =>
-      `<tr${j.job_id === jobId ? ' class="current"' : ""}><td>${esc(j.filename)}</td>` +
-      `<td><span class="tag ${j.verdict === "VERIFIED" ? "ok" : (j.status === "failed" ? "bad" : "")}">${esc(j.verdict || j.status)}</span></td>` +
+      `<tr${j.job_id === jobId ? ' class="current"' : ""}>` +
+      `<td><input type="checkbox" data-pick="${esc(j.job_id)}"${j.status !== "completed" ? " disabled" : ""}${checked.has(j.job_id) ? " checked" : ""}></td>` +
+      `<td>${esc(j.filename)}</td>` +
+      `<td><span class="tag ${j.verdict === "VERIFIED" ? "ok" : (j.status === "failed" ? "bad" : (j.status === "processing" ? "run" : ""))}">${esc(statusText(j))}</span></td>` +
       `<td>${esc(j.rows ?? "-")}</td><td>${esc(j.yellow_cells ?? "-")}</td><td>${esc(j.human_edits ?? "-")}</td>` +
       `<td class="right"><button class="ghost" data-open="${esc(j.job_id)}">Open</button> ` +
-      `<button class="ghost danger" data-del="${esc(j.job_id)}">Delete</button></td></tr>`).join("")
-      : '<tr><td colspan="6" class="muted">No jobs yet.</td></tr>';
+      `<button class="ghost danger" data-del="${esc(j.job_id)}"${["queued", "processing"].includes(j.status) ? " disabled" : ""}>Delete</button></td></tr>`).join("")
+      : '<tr><td colspan="7" class="muted">No jobs yet.</td></tr>';
     $("jobsBody").querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => openJob(b.dataset.open); });
     $("jobsBody").querySelectorAll("[data-del]").forEach((b) => { b.onclick = () => deleteJob(b.dataset.del); });
+    const busy = jobs.filter((j) => ["queued", "processing"].includes(j.status)).length;
+    const done = jobs.filter((j) => j.status === "completed").length;
+    $("jobsSummary").textContent = `${jobs.length} jobs · ${done} finished${busy ? ` · ${busy} waiting or converting` : ""}`;
+    clearTimeout(jobsTimer);
+    if (busy) jobsTimer = setTimeout(loadJobs, 2000);      // live queue while anything is running
+  };
+  $("jobsAll").onclick = () => {
+    const boxes = [...document.querySelectorAll("#jobsBody input[data-pick]:not(:disabled)")];
+    const on = boxes.some((b) => !b.checked);
+    boxes.forEach((b) => { b.checked = on; });
+  };
+  $("jobsZip").onclick = async () => {
+    const ids = [...document.querySelectorAll("#jobsBody input[data-pick]:checked")].map((b) => b.dataset.pick);
+    if (!ids.length) { alert("Tick the finished jobs to download (or press Select all finished)."); return; }
+    let r;
+    try { r = await fetch(`/api/download-zip?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store" }); } catch (e) { alert(`Download failed: ${e.message}`); return; }
+    if (!r.ok) { const t = await r.text(); let d = t; try { d = JSON.parse(t).detail || t; } catch (e) { /* text */ } alert(`Download failed: ${d}`); return; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = "voters_workbooks.zip";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   };
   $("jobsRefresh").onclick = loadJobs;
 
   const reset = () => {
     stopTimer();
-    file = null;
+    files = [];
+    $("convertBtn").textContent = "Convert to Excel";
     jobId = null;
     history.replaceState(null, "", location.pathname);
     ["resultCard", "errorCard", "approvalCard", "progressCard", "newBtn", "saveStatus"].forEach((id) => $(id).classList.add("hidden"));
     $("fileInput").value = "";
-    $("dropText").textContent = "Drop a roll PDF here or click to choose";
+    $("dropText").textContent = "Drop roll PDFs here or click to choose (one or many)";
     $("convertBtn").disabled = true;
     $("rowQuery").value = "";
     $("rowResults").innerHTML = "";
