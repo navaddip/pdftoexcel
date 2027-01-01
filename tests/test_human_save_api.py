@@ -126,3 +126,34 @@ def test_conversion_interrupted_by_restart_is_reported(tmp_path):
     with mock.patch.object(server, "JOBS_DIR", tmp_path), mock.patch.dict(server.jobs_db, clear=True):
         st = TestClient(server.app).get("/api/status/dead0001").json()
     assert st["status"] == "failed" and "restarted" in st["error"]
+
+
+def test_download_carries_count_headers(job):
+    jid, _, _ = job
+    c = TestClient(server.app)
+    _edit(c, jid, (3, 1, "Name", "TEST NAME"))
+    h = c.get(f"/api/download/{jid}").headers
+    assert (h["x-verdict"], h["x-rows"], h["x-active"], h["x-deleted"], h["x-yellow-cells"], h["x-human-edits"]) == \
+        ("VERIFIED", "6", "5", "1", "0", "1")
+
+
+def test_delete_job_removes_every_file(job, tmp_path):
+    jid, out, _ = job
+    c = TestClient(server.app)
+    up = tmp_path / "uploads" / jid
+    up.mkdir(parents=True)
+    (up / "t.pdf").write_bytes(b"%PDF-1.4")
+    with mock.patch.object(server, "UPLOADS_DIR", tmp_path / "uploads"):
+        r = c.delete(f"/api/job/{jid}")
+    assert r.status_code == 200 and r.json()["deleted"] == jid
+    assert not out.exists() and not up.exists()
+    assert c.get(f"/api/status/{jid}").status_code == 404
+    assert c.delete(f"/api/job/{jid}").status_code == 404
+
+
+def test_running_job_cannot_be_deleted(job):
+    jid, out, _ = job
+    c = TestClient(server.app)
+    c.get(f"/api/status/{jid}")
+    server.jobs_db[jid]["status"] = "processing"
+    assert c.delete(f"/api/job/{jid}").status_code == 409 and out.exists()
