@@ -50,7 +50,10 @@
 
       <div class="row"><h3 id="unresolvedTitle">Yellow cells</h3>
         <label class="muted small">Show <select id="yellowFilter"><option value="">all columns</option></select></label></div>
-      <p class="muted">Cells that neither the extraction nor the re-verification agent could confirm with two agreeing engines.
+      <p class="legend"><span><i class="ly"></i>yellow: Active voter, needs a fix</span><span><i class="lr"></i>light red: Deleted voter</span>
+        <span><i class="lr2"></i>red: Deleted voter, value not confirmed (no fix needed)</span></p>
+      <p class="muted">Cells of <b>Active</b> voters that neither the extraction nor the re-verification agent could confirm with two agreeing engines
+        (on deleted voters only Serial No and Status are checked; their other doubtful cells are red in the workbook and need no fix).
         Type the value you see on the card (or choose "card prints nothing" / "unreadable") and press Save: it is recorded as a human edit, the counts are checked again
         and the same workbook is rewritten. The verdict becomes VERIFIED only when no yellow cell is left and every check passes.</p>
       <div class="chips" id="yellowChips"></div>
