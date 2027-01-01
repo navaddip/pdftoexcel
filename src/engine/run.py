@@ -47,13 +47,22 @@ def _run_pages(pdf: str, pages: List[int], crops_dir: Optional[str], mode: str, 
     results: Dict[int, Dict[str, Any]] = {}
     if workers <= 1 or len(pages) <= 1:
         init_worker()
-        for p in pages:
-            try:
-                r = process_page(pdf, p - 1, crops_dir, mode)
-            except Exception as err:  # one bad page must not lose the others
-                r = crashed_page(p, mode, err)
-            results[p] = r
-            on_done(r)
+        try:
+            for p in pages:
+                try:
+                    r = process_page(pdf, p - 1, crops_dir, mode)
+                except Exception as err:  # one bad page must not lose the others
+                    r = crashed_page(p, mode, err)
+                results[p] = r
+                on_done(r)
+        finally:
+            # read in this process: close the PDF again (the worker cache would keep it open for the life of the
+            # server, blocking deletion of the upload on Windows and leaking memory over a long batch)
+            from src.engine.worker import _STATE
+
+            doc = _STATE.get("docs", {}).pop(pdf, None)
+            if doc is not None:
+                doc.close()
         return results
     with cf.ProcessPoolExecutor(max_workers=min(workers, len(pages)), initializer=init_worker) as ex:
         futs = {ex.submit(process_page, pdf, p - 1, crops_dir, mode): p for p in pages}
