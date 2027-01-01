@@ -59,6 +59,10 @@ all readings. In the web UI each yellow cell has an input beside the card crop, 
 Edits survive a server restart and later re-runs; if the workbook is open in Excel the edit is kept and the page offers
 **Retry**. See [docs/REVERIFY_AGENT.md](docs/REVERIFY_AGENT.md) and `PROJECT_KT.md` section 3 (v3.1.1).
 
+v3.2.0 page: engine status badge (`/api/health`), upload limits (50 MiB, 300 pages), elapsed timer, recent jobs with
+Open / Delete, yellow-cell filter by column and a "how to check a result" guide. Operator guide, API reference,
+quality procedure, troubleshooting, privacy and handoff: `PROJECT_KT.md` sections 8-17.
+
 ## Booth 23 results with the agent (v3.1.0, i7-13700H, 8 workers)
 
 216.3 s (extraction 118.6 s + agent 97.2 s); 786 rows = 750 Active (375 M / 375 F / 0 TG) + 36 Deleted; all count
