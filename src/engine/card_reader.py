@@ -927,7 +927,8 @@ class PageCardReader:
             epic.add("tess", O.slot_text(epi_t[i])[0])
             epic.add("rapid", epi_r[i][0])
             epic.forced = True
-            cards.append({"i": i, "serial": serial, "epic": epic, "cells": {}, "rel_type": "", "lines": det_lines[i]})
+            cards.append({"i": i, "serial": serial, "epic": epic, "cells": {}, "rel_type": "", "lines": det_lines[i],
+                          "ser_img": ser[i]})
 
             # Status from the left badge in the serial box (E/S/R/M/Q = deleted, '#' = modified)
             b_reads = []
@@ -1265,6 +1266,11 @@ class PageCardReader:
             "unreadable": readable_core == 0,
             "ocr_lines": [ln["text"] for ln in c["lines"]],
         }
+        # trained field reader: a veto on confirmed Serial/Age/Gender/House values (never sets a value)
+        from src.engine import fieldnet as FN
+
+        FN.attach(card, {"serial": [c.get("ser_img")], "age": cells["age"].crops, "gender": cells["gender"].crops,
+                         "house": cells["house"].crops})
         derive_row(card)
         if crop_saver is not None:
             card["crop_path"] = crop_saver(card, crop.full_image)
